@@ -12,7 +12,7 @@ foreach ($ref in @($BtrRef, $UpstreamRef)) {
     if ($LASTEXITCODE) { throw "Missing candidate ancestry: $ref" }
 }
 $base = @(InvokeRepoGit @('merge-base', $BtrRef, $UpstreamRef))[0]
-$custom = @(InvokeRepoGit @('diff', '--name-only', $base, $BtrRef, '--', 'lib', 'android', 'test/btr', 'pubspec.yaml', 'pubspec.lock'))
+$custom = @(InvokeRepoGit @('diff', '--name-only', $base, $BtrRef, '--', 'lib', 'android', 'test/btr', 'test/audio_sync', 'pubspec.yaml', 'pubspec.lock'))
 $upstream = @(InvokeRepoGit @('diff', '--name-only', $base, $UpstreamRef))
 $shared = @()
 $identical = 0
@@ -54,3 +54,7 @@ foreach ($file in $checks.Keys) {
 Write-Output "BTR files byte-equivalent to source: $identical"
 Write-Output "Shared integration files requiring code review: $($shared -join ', ')"
 Write-Output 'BTR structural checks PASS; run Dart tests, analysis and APK validation; device acceptance remains UNRESOLVED.'
+$audioSync = @(InvokeRepoGit @('ls-tree', '-r', '--name-only', $BtrRef, '--', 'lib/services/audio_sync'))
+if ($audioSync.Count -gt 0) {
+    & (Join-Path $PSScriptRoot 'audio_sync_verify.ps1')
+}

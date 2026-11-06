@@ -39,6 +39,8 @@ import 'package:PiliPlus/pages/video/widgets/header_mixin.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
+import 'package:PiliPlus/services/audio_sync/settings.dart';
+import 'package:PiliPlus/services/audio_sync/widgets.dart';
 import 'package:PiliPlus/services/shutdown_timer_service.dart'
     show shutdownTimerService, ShutdownPanel;
 import 'package:PiliPlus/utils/accounts.dart';
@@ -379,6 +381,26 @@ class HeaderControlState extends State<HeaderControl>
             child: ListView(
               padding: const EdgeInsets.symmetric(vertical: 14),
               children: [
+                ListenableBuilder(
+                  listenable: plPlayerController.audioSync.state,
+                  builder: (context, _) => ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.sync_alt, size: 20),
+                    title: const Text('音畫同步調整', style: titleStyle),
+                    trailing: Text(
+                      AudioSyncValue.label(
+                        plPlayerController.audioSync.state.valueMs,
+                      ),
+                    ),
+                    onTap: () {
+                      Get.back();
+                      showAudioSyncDialog(
+                        this.context,
+                        plPlayerController.audioSync.state,
+                      );
+                    },
+                  ),
+                ),
                 if (Platform.isAndroid)
                   ListTile(
                     dense: true,

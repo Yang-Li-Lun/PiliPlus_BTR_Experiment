@@ -28,3 +28,11 @@
 - 沿用既有離線測試／建置紀錄，未重跑或重建；長時間播放、完整效能、原生／GPU 資源驗收仍未完成，Flutter/native 的 MSVC 阻擋維持原狀。
 - 保留舊版 55fd、歷史穩定版、分支、標籤、APK、工作樹與證據。根工作樹既有未提交／未追蹤檔案保持原樣；此日誌在已接受候選中延續既有日誌內容。
 - 完整定位與證據界線見 `BTR_STABLE_ACCEPTANCE_20261106.md`；沒有推送、PR、正式發布或核心程式修改。
+
+## 2026-11-06｜獨立 Audio Sync Compensation 開發候選
+
+- 從已接受維護提交 `184c1fe8ea5649593d0dcedda1b420e101bcc2b4` 建立 `codex/audio-sync-20261106-01`／`.btr-wt/as-1106-01`。獨立模組提供 mpv `audio-delay` 即時調整、±2000 ms／50 ms、明確保存預設、同片重建延續、換片套用預設及非零指示；適用原始與 BTR 模式。
+- 修改僅涉及獨立模組、四個播放器／設定接線檔、測試與維護工具／文件；BTR 傳輸、Android、鎖定依賴及 Seek／source state machine 等 113 個檔案與接受來源一致。完整實作契約見 `AUDIO_SYNC.md`。
+- 模組與 widget **20/20 PASS**；全專案分析無 errors／warnings，修改範圍最終分析無問題；ARM64 DEV 建置、package／ABI／既有 certificate 驗證通過。APK SHA-256 為 `77f4c24c3b825153dd241be0b70e16a23611c2739c202454ca785075bdad901d`。本機交付 Commit／APK 路徑／雜湊收據見 `build/btr-candidates/audio-sync-20261106-01/artifact.json`。
+- 首次 Gradle loopback 失敗後使用候選 `.ipc` 短路徑完成建置；未修改全域環境。原始失敗日誌保留。隔離測試暫存清理命令被執行政策拒絕，約 79 MB 產物保留，未繞過。
+- 未同步上游、未移動接受／穩定分支、未安裝 APK、未操作 ADB、未 push／PR／發布。實機音畫效果未驗收；BTR 歷史測試與 UNRESOLVED／BLOCKED 保留，不轉記為本功能的實機通過。完整證據與限制見 `AUDIO_SYNC_RESULT_20261106.md`。

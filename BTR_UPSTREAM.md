@@ -18,6 +18,8 @@ codex/btr-maintenance 為保留的舊維護線，不是建議 APK 來源；main 
 
 ## 程式碼邊界
 
+Audio Sync Compensation 為獨立候選功能，集中在 `lib/services/audio_sync/`，規則與接線見 [AUDIO_SYNC.md](AUDIO_SYNC.md)。它不依賴 BTR；來源包含此模組時，同步結構檢查會一併保留模組、測試與四個必要接線檔。此候選未被接受前，預設 `codex/btr-accepted` 不包含該功能；不得以文件更新推定已接受或移動接受／穩定分支。
+
 政策、CDN 身分驗證、排程、Range/ETag、取消、容量、監控及設定集中在 lib/services/btr/。
 player_integration.dart 是 PlPlayerController library 的私有 part/extension，集中 terminal、read-stall、native error、EOF 校正與 seek resume。
 它仍共享 controller 的來源序號、Seek 意圖及生命週期，不是獨立播放器或另一套狀態機。

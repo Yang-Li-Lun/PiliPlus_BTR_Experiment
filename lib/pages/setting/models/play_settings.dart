@@ -14,6 +14,8 @@ import 'package:PiliPlus/pages/setting/widgets/slider_dialog.dart';
 import 'package:PiliPlus/plugin/pl_player/models/bottom_progress_behavior.dart';
 import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
+import 'package:PiliPlus/services/audio_sync/playback.dart';
+import 'package:PiliPlus/services/audio_sync/widgets.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/desktop/window_controller.dart';
@@ -30,6 +32,17 @@ import 'package:material_design_icons_flutter/material_design_icons_flutter.dart
 import 'package:material_ui/material_ui.dart';
 
 List<SettingsModel> get playSettings => [
+  NormalModel(
+    title: '音畫同步調整',
+    leading: const Icon(Icons.sync_alt),
+    onTap: (context, setState) => Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AudioSyncSettingsPage(
+          store: AudioSyncPlayback.settingsStore,
+        ),
+      ),
+    ),
+  ),
   if (Platform.isAndroid)
     NormalModel(
       title: 'BTR 功能設定',

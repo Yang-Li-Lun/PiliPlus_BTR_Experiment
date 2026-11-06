@@ -30,6 +30,7 @@ import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/services/service_locator.dart';
+import 'package:PiliPlus/services/audio_sync/playback.dart';
 import 'package:PiliPlus/services/btr/playback.dart';
 import 'package:PiliPlus/services/btr/read_recovery.dart';
 import 'package:PiliPlus/services/btr/native_property.dart';
@@ -84,6 +85,7 @@ typedef PlayCallback = Future<void>? Function();
 typedef PlayOwner = ({String tag, Type? type});
 
 class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
+  final audioSync = AudioSyncPlayback();
   BtrPlayback? _btrPlayback;
   bool Function()? _btrSourceIsCurrent;
   BtrPlayback? get btrPlayback => _btrPlayback;
@@ -789,6 +791,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           return;
         }
         // 配置Player 音轨、字幕等等
+        audioSync.selectMedia(
+          source: dataSource.videoSource,
+          isLive: isLive,
+          cid: cid,
+          epid: epid,
+          bvid: bvid,
+          aid: aid,
+        );
         if (!await _createVideoController(
           dataSource,
           seekTo,
@@ -1022,6 +1032,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       return false;
     }
 
+    audioSync.attach(player);
     final Map<String, String> extras = {
       if (dataSource is FileSource)
         'cache': 'no'
@@ -2141,6 +2152,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   Future<void> _disposeResources() {
+    audioSync.dispose();
     _playerCount = 0;
     _seekIntent.reset();
     _btrOpenGeneration++;
