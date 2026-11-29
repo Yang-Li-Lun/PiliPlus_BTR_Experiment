@@ -30,15 +30,15 @@ void main() {
         data[AudioSyncSettingsStore.key] = value;
         expect(store.defaultMs, 0);
       }
-      for (final pair in [(3000, 2000), (-3000, -2000), (74, 50), (-74, -50)]) {
+      for (final pair in [(3000, 2000), (-3000, -2000), (74, 70), (-74, -70)]) {
         data[AudioSyncSettingsStore.key] = pair.$1;
         expect(store.defaultMs, pair.$2);
       }
     },
   );
 
-  test('all 81 steps preserve mpv sign and seconds, including endpoints', () {
-    for (var ms = -2000; ms <= 2000; ms += 50) {
+  test('all 401 steps preserve mpv sign and seconds, including endpoints', () {
+    for (var ms = -2000; ms <= 2000; ms += 10) {
       expect(double.parse(AudioSyncValue.seconds(ms)), ms / 1000);
       expect(AudioSyncValue.normalize(ms), ms);
     }
@@ -65,9 +65,9 @@ void main() {
     expect(writes.map((e) => e.$1).toSet(), {'audio-delay'});
     expect(writes.map((e) => e.$2), [
       '0.000',
-      '0.050',
+      '0.010',
       '0.000',
-      '-0.050',
+      '-0.010',
       '2.000',
       '2.000',
       '-2.000',

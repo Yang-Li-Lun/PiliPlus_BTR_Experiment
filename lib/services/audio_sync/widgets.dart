@@ -104,7 +104,7 @@ class AudioSyncControls extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               IconButton(
-                tooltip: '減少 50 ms',
+                tooltip: '減少 10 ms',
                 onPressed: enabled && value > AudioSyncValue.minMs
                     ? () => controller.step(-1)
                     : null,
@@ -117,7 +117,7 @@ class AudioSyncControls extends StatelessWidget {
                 ),
               ),
               IconButton(
-                tooltip: '增加 50 ms',
+                tooltip: '增加 10 ms',
                 onPressed: enabled && value < AudioSyncValue.maxMs
                     ? () => controller.step(1)
                     : null,
@@ -154,43 +154,5 @@ class AudioSyncControls extends StatelessWidget {
         ],
       );
     },
-  );
-}
-
-/// Always visible for nonzero compensation, even with player controls hidden.
-class AudioSyncIndicator extends StatelessWidget {
-  const AudioSyncIndicator({super.key, required this.controller});
-  final AudioSyncController controller;
-
-  @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
-        if (controller.closed ||
-            (controller.valueMs == 0 && !controller.applyFailed)) {
-          return const SizedBox.shrink();
-        }
-        final label =
-            '音畫 ${AudioSyncValue.label(controller.valueMs)}'
-            '${controller.applyFailed ? ' · 未套用' : ''}';
-        return Semantics(
-          label: '$label，${AudioSyncValue.direction(controller.valueMs)}',
-          child: DecoratedBox(
-            decoration: const BoxDecoration(
-              color: Color(0xB3000000),
-              borderRadius: BorderRadius.all(Radius.circular(6)),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text(
-                label,
-                style: const TextStyle(color: Colors.white, fontSize: 12),
-              ),
-            ),
-          ),
-        );
-      },
-    ),
   );
 }

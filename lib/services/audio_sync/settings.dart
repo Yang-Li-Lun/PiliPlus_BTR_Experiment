@@ -2,7 +2,7 @@
 abstract final class AudioSyncValue {
   static const minMs = -2000;
   static const maxMs = 2000;
-  static const stepMs = 50;
+  static const stepMs = 10;
 
   static int normalize(int value) =>
       (value.clamp(minMs, maxMs) / stepMs).round() * stepMs;

@@ -32,18 +32,18 @@ void main() {
   );
 
   testWidgets(
-    'buttons and slider apply live, bounded at 50 ms, without saving',
+    'buttons and slider apply live, bounded at 10 ms, without saving',
     (tester) async {
       final writes = <String>[];
       controller.attach((_, value) => writes.add(value));
       await controls(tester);
-      await tester.tap(find.byTooltip('增加 50 ms'));
+      await tester.tap(find.byTooltip('增加 10 ms'));
       await tester.pump();
-      expect(find.text('+50 ms'), findsOneWidget);
+      expect(find.text('+10 ms'), findsOneWidget);
       expect(find.text('聲音延後'), findsOneWidget);
-      expect(writes.last, '0.050');
+      expect(writes.last, '0.010');
       final slider = tester.widget<Slider>(find.byType(Slider));
-      expect(slider.divisions, 80);
+      expect(slider.divisions, 400);
       expect(slider.min, -2000);
       expect(slider.max, 2000);
       slider.onChanged!(-2000);
@@ -53,7 +53,7 @@ void main() {
         tester
             .widget<IconButton>(
               find.ancestor(
-                of: find.byTooltip('減少 50 ms'),
+                of: find.byTooltip('減少 10 ms'),
                 matching: find.byType(IconButton),
               ),
             )
@@ -66,7 +66,7 @@ void main() {
         tester
             .widget<IconButton>(
               find.ancestor(
-                of: find.byTooltip('增加 50 ms'),
+                of: find.byTooltip('增加 10 ms'),
                 matching: find.byType(IconButton),
               ),
             )
@@ -83,54 +83,20 @@ void main() {
 
   testWidgets('only explicit save changes displayed default', (tester) async {
     await controls(tester);
-    await tester.tap(find.byTooltip('增加 50 ms'));
+    await tester.tap(find.byTooltip('增加 10 ms'));
     await tester.pump();
     expect(find.text('已儲存預設：0 ms'), findsOneWidget);
     await tester.tap(find.text('儲存目前值為預設'));
     await tester.pump();
-    expect(find.text('已儲存預設：+50 ms'), findsOneWidget);
+    expect(find.text('已儲存預設：+10 ms'), findsOneWidget);
     await tester.tap(find.text('重設為 0 ms'));
     await tester.pump();
-    expect(data[AudioSyncSettingsStore.key], 50);
+    expect(data[AudioSyncSettingsStore.key], 10);
   });
 
-  testWidgets('nonzero indicator is passive and survives hidden controls', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: AudioSyncIndicator(controller: controller)),
-      ),
-    );
-    expect(find.text('音畫 +150 ms'), findsNothing);
-    controller.setValue(150);
-    await tester.pump();
-    expect(find.text('音畫 +150 ms'), findsOneWidget);
-    final passive = find.descendant(
-      of: find.byType(AudioSyncIndicator),
-      matching: find.byType(IgnorePointer),
-    );
-    expect(tester.widget<IgnorePointer>(passive).ignoring, isTrue);
-    controller.reset();
-    await tester.pump();
-    expect(find.text('音畫 +150 ms'), findsNothing);
-  });
-
-  testWidgets('rejected zero adjustment is visible too', (tester) async {
+  testWidgets('rejected adjustment is visible in controls', (tester) async {
     controller.attach((_, _) => throw StateError('native rejection'));
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Column(
-            children: [
-              AudioSyncIndicator(controller: controller),
-              AudioSyncControls(controller: controller, playback: true),
-            ],
-          ),
-        ),
-      ),
-    );
-    expect(find.text('音畫 0 ms · 未套用'), findsOneWidget);
+    await controls(tester);
     expect(find.text('補償未套用，請重新調整或重設。'), findsOneWidget);
   });
 
@@ -140,9 +106,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(home: AudioSyncSettingsPage(store: store)),
     );
-    await tester.tap(find.byTooltip('增加 50 ms'));
+    await tester.tap(find.byTooltip('增加 10 ms'));
     await tester.pump();
-    expect(find.text('+50 ms'), findsOneWidget);
+    expect(find.text('+10 ms'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(store.defaultMs, 0);
     expect(controller.valueMs, 0);

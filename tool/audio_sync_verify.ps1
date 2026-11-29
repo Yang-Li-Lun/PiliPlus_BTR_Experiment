@@ -4,12 +4,11 @@ $repo = Split-Path $PSScriptRoot -Parent
 # Upstream merge tripwires only. Semantic, widget and native/device validation
 # remain separate; string presence is not proof that the feature works.
 $checks = @{
-    'lib/services/audio_sync/settings.dart' = @('audioSyncDefaultMsV1', 'minMs = -2000', 'maxMs = 2000', 'stepMs = 50')
+    'lib/services/audio_sync/settings.dart' = @('audioSyncDefaultMsV1', 'minMs = -2000', 'maxMs = 2000', 'stepMs = 10')
     'lib/services/audio_sync/controller.dart' = @('class AudioSyncMemory', 'selectMedia', 'audio-delay', 'saveDefault', 'audioSyncMediaKey')
     'lib/services/audio_sync/playback.dart' = @('mpv_set_property_string', 'result < 0', 'onLoadHooks.add', 'state.detach')
-    'lib/services/audio_sync/widgets.dart' = @('音畫同步調整', '儲存目前值為預設', 'AudioSyncIndicator', 'IgnorePointer')
+    'lib/services/audio_sync/widgets.dart' = @('音畫同步調整', '儲存目前值為預設', '補償未套用')
     'lib/plugin/pl_player/controller.dart' = @('audioSync.selectMedia', 'audioSync.attach\(player\)', 'audioSync.dispose')
-    'lib/plugin/pl_player/view/view.dart' = @('AudioSyncIndicator')
     'lib/pages/video/widgets/header_control.dart' = @('showAudioSyncDialog')
     'lib/pages/setting/models/play_settings.dart' = @('AudioSyncSettingsPage')
     'test/audio_sync/controller_test.dart' = @('Hive disk reopen', 'full controller recreation')
