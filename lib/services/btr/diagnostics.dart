@@ -54,6 +54,7 @@ abstract final class BtrDiagnostics {
     'player-open-ended',
     'player-reopen-skipped',
     'player-recovery-exhausted',
+    'player-recovery-rearmed',
     'player-read-stall',
     'native-read-failure',
     'seek-eof-correction',

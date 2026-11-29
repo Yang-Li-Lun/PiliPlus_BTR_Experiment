@@ -47,6 +47,15 @@ void main() {
     ).readAsStringSync();
     final seek = method(source, 'Future<void> seek(');
     final play = method(source, 'Future<void> play({');
+    final pause = method(source, 'Future<void> pause({');
+    final lifecycle = method(
+      File('${root.path}/lib/plugin/pl_player/view/view.dart').readAsStringSync(),
+      'void didChangeAppLifecycleState(',
+    );
+    final manualRetry = method(
+      File('${root.path}/lib/pages/video/controller.dart').readAsStringSync(),
+      'Future<void> retryBtrFromHere(',
+    );
     final historyStart = source.indexOf(
       "session?.metrics.playerOpening('source'",
     );
@@ -105,6 +114,7 @@ import 'package:PiliPlus/services/playback_source_sequence.dart';
 import 'package:PiliPlus/services/btr/metrics.dart';
 import 'package:PiliPlus/services/btr/policy.dart';
 import 'package:PiliPlus/services/btr/read_recovery.dart';
+import 'package:PiliPlus/services/btr/recovery_budget.dart';
 const kDebugMode = false;
 void debugPrint(String message) {}
 class PlayerLog { PlayerLog({required String prefix, required String level, required String text}); }
@@ -115,6 +125,35 @@ enum Beat { completed }
 enum DataStatus {error}
 enum Status {completed, paused, playing; bool get isCompleted => this == completed;}
 class Value<T> { Value(this.value); T value; }
+enum AppLifecycleState { paused, detached, resumed, inactive, hidden }
+class IOSPipHelper { static const isActive = false; }
+class BackgroundView {
+  final plPlayerController = BackgroundPlayer();
+  bool _pauseDueToPauseUponEnteringBackgroundMode = false;
+  int? _backgroundBtrIntent;
+  $lifecycle
+}
+class BackgroundPlayer {
+  final continuePlayInBackground = Value(false);
+  final Player? videoPlayerController = Player();
+  int? btrPlaybackIntentRevision = 2;
+  bool btrRecoveryPending = true;
+  int plays = 0;
+  void pause() { btrRecoveryPending = false; btrPlaybackIntentRevision = (btrPlaybackIntentRevision ?? 0) + 1; }
+  void play() { plays++; }
+}
+class RetryDetail {
+  final cid = Value<int?>(7);
+  final plPlayerController = (cid: 7, btrRetryPosition: Value<Duration?>(null));
+  bool isClosed = false;
+  final opens = <Duration?>[];
+  Future<void> playerInit({required bool autoplay, Duration? retryFrom}) async {
+    if (!autoplay) throw StateError('manual request did not request play');
+    plPlayerController.btrRetryPosition.value = null;
+    opens.add(retryFrom);
+  }
+  $manualRetry
+}
 class FileSource {}
 class Scope { bool closed = false; }
 class Media { Media(dynamic source, {Duration? start, dynamic extras}): start = start ?? (source is Duration ? source : Duration.zero); final Duration start; Media copyWith({required Duration start}) => Media(start); }
@@ -201,7 +240,10 @@ class Subject {
   final _seekIntent = PlaybackSeekIntent()..reset(playing: true);
   final _sourceSequence = PlaybackSourceSequence();
   final _taskScope = Scope();
-  int _btrOpenGeneration = 1, _btrFailedGeneration = -1, _btrAutomaticReopens = 0;
+  int _btrOpenGeneration = 1, _btrFailedGeneration = -1;
+  late final _btrRecovery = BtrRecoveryBudget(clock: () => _btrPlayback!.now);
+  final btrRetryPosition = Value<Duration?>(null);
+  double playbackSpeed = 1;
   bool _processing = false, _reopening = false, isLive = false;
   bool Function()? _btrSourceIsCurrent;
   final dataSource = Object();
@@ -224,6 +266,7 @@ class Subject {
     $historyOpen
   }
   $play
+  $pause
   $seek
   $refresh
   $resume
@@ -517,7 +560,7 @@ Future<void> main() async {
     held.complete(); await owner;
     await Future<void>.delayed(const Duration(milliseconds: 20));
     check(!p.calls.contains('stop'), 'queued recovery unloaded recovered playback');
-    check(c._btrAutomaticReopens == 0, 'stale recovery consumed automatic budget');
+    check(!c._btrRecovery.spent, 'stale recovery consumed automatic budget');
   }));
   await scenario('deferred opening-time failure respects pause, reset, source and task close', () => fast(() async {
     for (final mode in ['pause', 'reset', 'source', 'closed', 'progress']) {
@@ -544,7 +587,7 @@ Future<void> main() async {
   await scenario('exhausted native-only read recovery ends sustained waiting', () async {
     final c = Subject()..wire(); final p = c._videoPlayerController!;
     final s = c._btrPlayback!;
-    c._btrAutomaticReopens = 1;
+    c._btrRecovery.trySpend(const Duration(seconds: 37));
     p.state.position = const Duration(seconds: 37);
     p.state.buffering = true; c.isBuffering.value = true;
     p.nativeLog('ffmpeg', 'error', 'HTTP error 503 Service Unavailable');
@@ -557,6 +600,7 @@ Future<void> main() async {
     check(c._btrFailedGeneration == c._btrOpenGeneration, 'native-only exhausted recovery waits forever');
     check(p.calls.contains('pause') && p.calls.contains('transport-close'), 'exhausted recovery did not clean up');
     check(!p.calls.contains('stop'), 'retry budget was bypassed');
+    check(c.btrRetryPosition.value == const Duration(seconds: 37), 'manual retry lost position');
   });
   await scenario('repeated native errors cannot postpone the first recovery deadline', () => fast(() async {
     final c = Subject()..wire(); await c.seek(const Duration(seconds: 40));
@@ -645,15 +689,77 @@ Future<void> main() async {
     await Future<void>.delayed(const Duration(milliseconds: 40));
     check(!p.calls.contains('stop'), 'old error unloaded newer seek');
     p.nativeLog('ffmpeg', 'error', 'HTTP error 503 Service Unavailable');
-    c._seekIntent.requestPlaying(false);
+    await c.pause(isInterrupt: true);
     await Future<void>.delayed(const Duration(milliseconds: 40));
-    check(p.calls.contains('open:50') && !p.state.playing, 'pause/latest target lost');
+    check(!p.calls.contains('stop') && !p.state.playing, 'pause did not cancel pending recovery');
     final d = Subject()..wire(); await d.seek(const Duration(seconds: 40));
     d._videoPlayerController!.nativeLog('ffmpeg', 'error', 'HTTP error 503 Service Unavailable');
     d._btrOpenGeneration++; d._btrPlayback = Session(d._videoPlayerController!);
     await Future<void>.delayed(const Duration(milliseconds: 40));
     check(!d._videoPlayerController!.calls.contains('stop'), 'old source recovery survived');
   }));
+  await scenario('independent interruptions recover and fourth confirmed fault waits for user', () => fast(() async {
+    final c = Subject()..wire(); final p = c._videoPlayerController!; final s = c._btrPlayback!;
+    p.state.position = const Duration(seconds: 20);
+    for (var attempt = 1; attempt <= 4; attempt++) {
+      p.state.buffering = c.isBuffering.value = true;
+      p.nativeLog('ffmpeg', 'error', 'HTTP error 503 Service Unavailable');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      check(p.calls.where((x) => x.startsWith('open:')).length == (attempt > 3 ? 3 : attempt), 'wrong reopen count');
+      if (attempt == 4) break;
+      p.state.buffering = c.isBuffering.value = false;
+      for (var i = 0; i <= 60; i++) {
+        s.now += 1000; p.state.position += const Duration(seconds: 1);
+        (c as dynamic)._checkBtrReadStall(s);
+      }
+      check(!c._btrRecovery.spent, 'healthy playback did not rearm');
+    }
+    check(c.btrRetryPosition.value == p.state.position, 'rolling limit lost position');
+    s.now += 1800000;
+    (c as dynamic)._checkBtrReadStall(s);
+    check(c._retryTimer == null && !p.state.playing, 'time alone restarted stopped playback');
+  }));
+  await scenario('background recovery resumes only on return with the original pause intent', () async {
+    for (final mode in ['resume', 'explicit-pause', 'closed']) {
+      final view = BackgroundView(); final player = view.plPlayerController;
+      view.didChangeAppLifecycleState(AppLifecycleState.paused);
+      view.didChangeAppLifecycleState(AppLifecycleState.hidden);
+      check(player.plays == 0 && !player.btrRecoveryPending, 'background resumed pending retry');
+      if (mode == 'explicit-pause') player.pause();
+      if (mode == 'closed') player.btrPlaybackIntentRevision = null;
+      view.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      view.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      check(player.plays == (mode == 'resume' ? 1 : 0), 'stale background resume');
+    }
+  });
+  await scenario('failed automatic open preserves position lost by native stop', () async {
+    final c = Subject(); final p = c._videoPlayerController!;
+    p.state.position = const Duration(minutes: 14);
+    p.onOpen = () async => throw StateError('read failed');
+    await c.refreshPlayer(automatic: true);
+    check(c.btrRetryPosition.value == const Duration(minutes: 14), 'failed reopen lost resume target');
+    check(!p.state.playing && c._btrFailedGeneration == c._btrOpenGeneration, 'failed recovery did not stop');
+  });
+  await scenario('manual retry accepts only the visible failed video and saved target', () async {
+    final d = RetryDetail(); const target = Duration(minutes: 14);
+    d.plPlayerController.btrRetryPosition.value = target;
+    await d.retryBtrFromHere(Duration.zero);
+    d.cid.value = 8; await d.retryBtrFromHere(target);
+    d.cid.value = 7; d.isClosed = true; await d.retryBtrFromHere(target);
+    check(d.opens.isEmpty, 'stale page or position retried');
+    d.isClosed = false;
+    await Future.wait([d.retryBtrFromHere(target), d.retryBtrFromHere(target)]);
+    check(d.opens.length == 1 && d.opens.single == target, 'manual resume skipped or duplicated');
+  });
+  await scenario('pause while automatic stop is in flight prevents playback', () async {
+    final c = Subject(); final p = c._videoPlayerController!;
+    final stopping = p.stopping = Completer<void>();
+    final pending = c.refreshPlayer(automatic: true);
+    await Future<void>.delayed(Duration.zero);
+    await c.pause();
+    stopping.complete(); await pending;
+    check(!p.state.playing && p.calls.contains('open:0'), 'recovery ignored pause');
+  });
   await scenario('decoder/audio errors and warnings do not trigger transport reopen', () async {
     final c = Subject()..wire(); final p = c._videoPlayerController!;
     p.nativeLog('ad', 'error', 'Could not open codec secret');
@@ -726,7 +832,7 @@ Future<void> main() async {
     check(p.calls.indexOf('stop') < p.calls.indexOf('retire') && p.calls.indexOf('retire') < p.calls.indexOf('open:40'), 'ownership order violated');
     check(p.state.position.inSeconds == 40 && p.state.playing, 'target or play intent lost');
     check(!p.calls.contains('replay:0') && !p.calls.contains('seek:40'), 'capacity path used stale native seek or replay');
-    check(c._btrAutomaticReopens == 0, 'explicit seek spent automatic read retry budget');
+    check(!c._btrRecovery.spent, 'explicit seek spent automatic read retry budget');
   });
   await scenario('capacity reload preserves newer seek and explicit pause while stop is pending', () async {
     for (final pause in [false, true]) {

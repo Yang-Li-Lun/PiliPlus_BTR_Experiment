@@ -766,12 +766,22 @@ class VideoDetailController extends GetxController
     return null;
   }
 
+  Future<void> retryBtrFromHere(Duration target) async {
+    if (isClosed ||
+        cid.value != plPlayerController.cid ||
+        plPlayerController.btrRetryPosition.value != target) {
+      return;
+    }
+    await playerInit(autoplay: true, retryFrom: target);
+  }
+
   Future<void> playerInit({
     bool? autoplay,
     bool autoFullScreenFlag = false,
+    Duration? retryFrom,
   }) async {
-    Duration? seek = defaultST ?? playedTime;
-    if (seek == .zero) seek = null;
+    Duration? seek = retryFrom ?? defaultST ?? playedTime;
+    if (retryFrom == null && seek == .zero) seek = null;
     seek ??= getFirstSegment();
     await plPlayerController.setDataSource(
       isFileSource
@@ -790,6 +800,7 @@ class VideoDetailController extends GetxController
                   : _btrAudioUrls,
             ),
       seekTo: seek,
+      manualBtrRetry: retryFrom != null,
       duration: data.timeLength == null
           ? null
           : Duration(milliseconds: data.timeLength!),

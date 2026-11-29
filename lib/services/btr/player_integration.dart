@@ -6,6 +6,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
   Future<void> _stopTerminalBtr(
     BtrPlayback session, {
     bool stalled = false,
+    Duration? resumeAt,
   }) async {
     final generation = _btrOpenGeneration;
     if (_taskScope.closed ||
@@ -19,13 +20,30 @@ extension _BtrPlayerIntegration on PlPlayerController {
     final player = _videoPlayerController;
     _btrFailedGeneration = generation;
     if (_btrSourceIsCurrent?.call() ?? true) {
+      final terminal = session.transport?.tracks.values.where(
+        (t) => t.terminal,
+      );
+      if (stalled ||
+          (terminal != null &&
+              terminal.isNotEmpty &&
+              terminal.every((t) => t.lastFailure == 'recovery-exhausted'))) {
+        final observed =
+            session.readRecovery.resumePosition ?? player?.state.position;
+        btrRetryPosition.value =
+            _seekIntent.pendingTarget ??
+            resumeAt ??
+            (observed != null && observed > Duration.zero
+                ? observed
+                : _btrRecovery.resumeAnchor) ??
+            Duration.zero;
+      }
       _seekIntent.requestPlaying(false);
       dataStatus.value = DataStatus.error;
       isBuffering.value = false;
       playerStatus = .paused;
       _updatePlaybackState();
       SmartDialog.showToast(
-        stalled ? '播放恢復後仍無進展，請重新開啟影片或改用原始模式' : '實驗傳輸已停止，請重新開啟影片或改用原始模式',
+        btrRetryPosition.value != null ? '播放連線未恢復' : '實驗傳輸已停止，請重新開啟影片或改用原始模式',
       );
     }
     try {
@@ -48,7 +66,11 @@ extension _BtrPlayerIntegration on PlPlayerController {
   }
 
   void _scheduleBtrReadRecovery(BtrPlayback session) {
-    if (_taskScope.closed || !identical(session, _btrPlayback)) return;
+    if (_taskScope.closed ||
+        !identical(session, _btrPlayback) ||
+        !_seekIntent.playRequested) {
+      return;
+    }
     final pendingSeek = _seekIntent.pendingTarget != null;
     final recoverSeek =
         pendingSeek &&
@@ -56,10 +78,10 @@ extension _BtrPlayerIntegration on PlPlayerController {
             session.transport?.currentSeekHasLocalFailure == true);
     if (_processing ||
         _reopening ||
-        _btrAutomaticReopens >= 1 ||
+        _btrRecovery.spent ||
         (pendingSeek && !recoverSeek)) {
       session.metrics.event('player-reopen-skipped', {
-        'reason': _btrAutomaticReopens >= 1
+        'reason': _btrRecovery.spent
             ? 'retry-budget'
             : _processing || _reopening
             ? 'opening'
@@ -72,9 +94,12 @@ extension _BtrPlayerIntegration on PlPlayerController {
     final generation = _btrOpenGeneration;
     final seekRevision = _seekIntent.seekRevision;
     final readRevision = session.readRecovery.revision;
+    final playRevision = _seekIntent.revision;
     _retryTimer = Timer(const Duration(seconds: 3), () {
       _retryTimer = null;
       if (!_taskScope.closed &&
+          _seekIntent.playRequested &&
+          _seekIntent.isCurrent(playRevision) &&
           generation == _btrOpenGeneration &&
           identical(session, _btrPlayback) &&
           seekRevision == _seekIntent.seekRevision &&
@@ -103,13 +128,27 @@ extension _BtrPlayerIntegration on PlPlayerController {
     final waiting =
         player.state.buffering || session.readRecovery.abnormalCompleted;
     final eligible = _seekIntent.playRequested && !_processing && !_reopening;
+    if (_btrRecovery.observe(
+      healthy:
+          eligible &&
+          !waiting &&
+          player.state.playing &&
+          !player.state.completed &&
+          !session.readRecovery.failed &&
+          _seekIntent.pendingTarget == null,
+      position: player.state.position,
+      speed: playbackSpeed,
+      failureAt: session.transport!.currentReadFailureAt,
+    )) {
+      session.metrics.event('player-recovery-rearmed');
+    }
     // A classified native read error can arrive while open/reopen owns the
     // source queue. Reconsider that latched evidence after opening finishes;
     // no second native error or proxy failure is required to arm the timer.
     if (eligible &&
         session.readRecovery.failed &&
         (waiting || _seekIntent.pendingTarget != null) &&
-        _btrAutomaticReopens < 1) {
+        !_btrRecovery.spent) {
       _scheduleBtrReadRecovery(session);
     }
     if (!session.readRecovery.observeStall(
@@ -121,7 +160,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
     )) {
       return;
     }
-    if (_btrAutomaticReopens >= 1) {
+    if (_btrRecovery.spent) {
       session.metrics.event('player-recovery-exhausted', {
         'reason': 'read-stall',
       });
@@ -153,6 +192,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
     )) {
       return false;
     }
+    _btrRecovery.interrupt();
     session.metrics.event('native-read-failure', {
       'kind': BtrReadRecovery.classify(event)!,
       'localFailureObserved': session.transport!.currentSeekHasLocalFailure,

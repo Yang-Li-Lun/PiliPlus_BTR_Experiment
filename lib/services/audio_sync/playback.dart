@@ -17,23 +17,25 @@ class AudioSyncPlayback {
   final state = AudioSyncController(settingsStore, memory: _memory);
   NativePlayer? _player;
 
-  void selectMedia({
+  Object selectMedia({
     required String source,
     required bool isLive,
     int? cid,
     int? epid,
     String? bvid,
     int? aid,
-  }) => state.selectMedia(
-    audioSyncMediaKey(
+  }) {
+    final key = audioSyncMediaKey(
       source: source,
       isLive: isLive,
       cid: cid,
       epid: epid,
       bvid: bvid,
       aid: aid,
-    ),
-  );
+    );
+    state.selectMedia(key);
+    return key;
+  }
 
   void attach(NativePlayer player) {
     if (state.closed) return;

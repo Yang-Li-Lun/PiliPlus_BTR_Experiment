@@ -6,6 +6,8 @@ class AudioSessionHandler {
   late AudioSession _session;
   bool _shouldResume = false;
 
+  void cancelPendingResume() => _shouldResume = false;
+
   Future<bool> setActive(bool active) {
     return _session.setActive(active);
   }
@@ -43,7 +45,8 @@ class AudioSessionHandler {
               _shouldResume = true;
               videoPlayerServiceHandler?.onPause?.call();
             }
-          } else if (player != null && player.playerStatus.isPlaying) {
+          } else if (player != null &&
+              (player.playerStatus.isPlaying || player.btrRecoveryPending)) {
             _shouldResume = true;
             player.pause(isInterrupt: true);
           }

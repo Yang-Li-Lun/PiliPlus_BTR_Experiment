@@ -144,6 +144,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   Offset? _initialFocalPoint;
 
   bool _pauseDueToPauseUponEnteringBackgroundMode = false;
+  int? _backgroundBtrIntent;
 
   StreamSubscription? _brightnessListener;
   void _onBrightnessChanged(double value) {
@@ -340,13 +341,19 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     if (!plPlayerController.continuePlayInBackground.value) {
       if (const <AppLifecycleState>[.paused, .detached].contains(state)) {
         final player = plPlayerController.videoPlayerController;
-        if (player != null && player.state.playing) {
+        if (player != null &&
+            (player.state.playing || plPlayerController.btrRecoveryPending)) {
           _pauseDueToPauseUponEnteringBackgroundMode = true;
           plPlayerController.pause();
+          _backgroundBtrIntent = plPlayerController.btrPlaybackIntentRevision;
         }
-      } else {
-        if (_pauseDueToPauseUponEnteringBackgroundMode) {
-          _pauseDueToPauseUponEnteringBackgroundMode = false;
+      } else if (_pauseDueToPauseUponEnteringBackgroundMode) {
+        final intent = _backgroundBtrIntent;
+        if (intent != null && state != AppLifecycleState.resumed) return;
+        _pauseDueToPauseUponEnteringBackgroundMode = false;
+        _backgroundBtrIntent = null;
+        if (intent == null ||
+            intent == plPlayerController.btrPlaybackIntentRevision) {
           plPlayerController.play();
         }
       }
@@ -1878,6 +1885,20 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         ],
 
         Obx(() {
+          final retry = plPlayerController.btrRetryPosition.value;
+          final detail = widget.videoDetailController;
+          if (retry != null &&
+              detail != null &&
+              plPlayerController.dataStatus.error &&
+              detail.cid.value == plPlayerController.cid) {
+            return Center(
+              child: FilledButton.icon(
+                icon: const Icon(Icons.refresh),
+                label: const Text('從此處重試'),
+                onPressed: () => detail.retryBtrFromHere(retry),
+              ),
+            );
+          }
           if (plPlayerController.dataStatus.loading ||
               (plPlayerController.isBuffering.value &&
                   plPlayerController.playerStatus.isPlaying)) {

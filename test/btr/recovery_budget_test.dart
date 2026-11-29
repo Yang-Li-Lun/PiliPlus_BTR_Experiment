@@ -1,0 +1,96 @@
+import 'package:PiliPlus/services/btr/recovery_budget.dart';
+import 'package:matcher/expect.dart';
+import 'package:test_api/scaffolding.dart';
+
+void main() {
+  late int now;
+  late BtrRecoveryBudget budget;
+  late Duration position;
+  setUp(() {
+    now = 0;
+    position = Duration.zero;
+    budget = BtrRecoveryBudget(clock: () => now)..selectMedia(('cid', 10));
+  });
+
+  void tick({double speed = 1, bool healthy = true, int? failureAt}) {
+    now += 1000;
+    position += Duration(milliseconds: (1000 * speed).round());
+    budget.observe(
+      healthy: healthy,
+      position: position,
+      speed: speed,
+      failureAt: failureAt,
+    );
+  }
+
+  test(
+    'requires sixty wall seconds of movement at either slow or fast speed',
+    () {
+      for (final speed in [0.5, 2.0]) {
+        expect(budget.trySpend(position), isTrue);
+        for (var i = 0; i < 60; i++) {
+          tick(speed: speed);
+        }
+        expect(budget.spent, isTrue);
+        tick(speed: speed);
+        expect(budget.spent, isFalse);
+      }
+    },
+  );
+
+  test(
+    'one fault stays spent through buffering, new evidence, jumps and sleeping',
+    () {
+      expect(budget.trySpend(position), isTrue);
+      for (var i = 0; i < 55; i++) {
+        tick();
+      }
+      tick(healthy: false);
+      for (var i = 0; i < 55; i++) {
+        tick();
+      }
+      tick(failureAt: now);
+      for (var i = 0; i < 55; i++) {
+        tick();
+      }
+      final anchor = budget.resumeAnchor;
+      position += const Duration(minutes: 10);
+      tick();
+      expect(budget.resumeAnchor, anchor);
+      for (var i = 0; i < 55; i++) {
+        tick();
+      }
+      now += 900000;
+      tick();
+      expect(budget.trySpend(position), isFalse);
+    },
+  );
+
+  test('quality switches retain budget, a different episode starts fresh', () {
+    expect(budget.trySpend(position), isTrue);
+    budget.selectMedia(('cid', 10));
+    expect(budget.trySpend(position), isFalse);
+    budget.selectMedia(('cid', 11));
+    expect(budget.trySpend(position), isTrue);
+  });
+
+  test(
+    'rolling window expires for a recovered video but not a continuing outage',
+    () {
+      for (var i = 0; i < 3; i++) {
+        expect(budget.trySpend(position), isTrue);
+        for (var s = 0; s < 61; s++) {
+          tick();
+        }
+      }
+      now = 600000;
+      expect(budget.trySpend(position), isTrue);
+      for (var s = 0; s < 61; s++) {
+        tick();
+      }
+      expect(budget.trySpend(position), isTrue);
+      now += 600000;
+      expect(budget.trySpend(position), isFalse);
+    },
+  );
+}
