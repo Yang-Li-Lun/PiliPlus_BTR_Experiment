@@ -3,6 +3,37 @@ part of '../../plugin/pl_player/controller.dart';
 // BTR recovery hooks share the controller's source/seek ownership. Keep these
 // private to this library; transport and policy remain independent modules.
 extension _BtrPlayerIntegration on PlPlayerController {
+  Future<void> _retryFailedBtrSource() async {
+    final renew = _renewBtrSource;
+    final target = btrRetryPosition.value;
+    if (renew == null ||
+        target == null ||
+        _renewBtrIntent == _seekIntent.revision) {
+      return;
+    }
+    final generation = _btrOpenGeneration;
+    final seek = _seekIntent.seekRevision;
+    final intent = _seekIntent.requestPlaying(true);
+    _renewBtrIntent = intent;
+    bool current() =>
+        !_taskScope.closed &&
+        _seekIntent.isCurrent(intent) &&
+        _seekIntent.seekRevision == seek &&
+        _btrOpenGeneration == generation &&
+        btrRetryPosition.value == target;
+    try {
+      await renew(target, current);
+    } catch (_) {
+      // Keep the saved position available when the play URL request fails.
+    } finally {
+      if (current()) {
+        _seekIntent.requestPlaying(false);
+        SmartDialog.showToast('未能更新播放連線，請從此處重試');
+      }
+      if (_renewBtrIntent == intent) _renewBtrIntent = null;
+    }
+  }
+
   Future<void> _stopTerminalBtr(
     BtrPlayback session, {
     bool stalled = false,
@@ -19,32 +50,31 @@ extension _BtrPlayerIntegration on PlPlayerController {
     }
     final player = _videoPlayerController;
     _btrFailedGeneration = generation;
+    int? automaticIntent;
     if (_btrSourceIsCurrent?.call() ?? true) {
-      final terminal = session.transport?.tracks.values.where(
-        (t) => t.terminal,
-      );
-      if (stalled ||
-          (terminal != null &&
-              terminal.isNotEmpty &&
-              terminal.every((t) => t.lastFailure == 'recovery-exhausted'))) {
-        final observed =
-            session.readRecovery.resumePosition ?? player?.state.position;
-        btrRetryPosition.value =
-            _seekIntent.pendingTarget ??
-            resumeAt ??
-            (observed != null && observed > Duration.zero
-                ? observed
-                : _btrRecovery.resumeAnchor) ??
-            Duration.zero;
+      final observed =
+          session.readRecovery.resumePosition ?? player?.state.position;
+      final target =
+          _seekIntent.pendingTarget ??
+          resumeAt ??
+          (observed != null && observed > Duration.zero
+              ? observed
+              : _btrRecovery.resumeAnchor) ??
+          Duration.zero;
+      btrRetryPosition.value = target;
+      if (!stalled &&
+          _renewBtrSource != null &&
+          _seekIntent.playRequested &&
+          _btrRecovery.trySpend(target)) {
+        automaticIntent = _seekIntent.revision;
+      } else {
+        _seekIntent.requestPlaying(false);
       }
-      _seekIntent.requestPlaying(false);
       dataStatus.value = DataStatus.error;
       isBuffering.value = false;
       playerStatus = .paused;
       _updatePlaybackState();
-      SmartDialog.showToast(
-        btrRetryPosition.value != null ? '播放連線未恢復' : '實驗傳輸已停止，請重新開啟影片或改用原始模式',
-      );
+      if (automaticIntent == null) SmartDialog.showToast('播放連線未恢復');
     }
     try {
       // Capture the player before the await; a stale failure must not pause a
@@ -63,6 +93,11 @@ extension _BtrPlayerIntegration on PlPlayerController {
       return;
     }
     audioSessionHandler?.setActive(false);
+    if (automaticIntent != null && _seekIntent.isCurrent(automaticIntent)) {
+      // A terminal callback can run inside the source queue. The fresh load
+      // joins that queue after this callback has released the failed session.
+      unawaited(_retryFailedBtrSource());
+    }
   }
 
   void _scheduleBtrReadRecovery(BtrPlayback session) {

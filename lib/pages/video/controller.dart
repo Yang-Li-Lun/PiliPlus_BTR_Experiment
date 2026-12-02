@@ -772,7 +772,47 @@ class VideoDetailController extends GetxController
         plPlayerController.btrRetryPosition.value != target) {
       return;
     }
-    await playerInit(autoplay: true, retryFrom: target);
+    await plPlayerController.play();
+  }
+
+  Future<void> _renewBtrPlayback(
+    Duration target,
+    bool Function() current,
+  ) async {
+    if (!current()) return;
+    final video = firstVideo;
+    final audio = currentAudioQa;
+    final needsAudio = audioUrl?.isNotEmpty == true;
+    final language = currLang.value;
+    final result = await _getVideoUrl(video.id);
+    if (!current() ||
+        !identical(firstVideo, video) ||
+        currentAudioQa != audio ||
+        currLang.value != language) {
+      return;
+    }
+    if (result case Success(:final response)) {
+      final dash = response.dash;
+      final freshVideo = dash?.video?.firstWhereOrNull(
+        (v) =>
+            v.id == video.id &&
+            v.codecs == video.codecs &&
+            v.codecid == video.codecid &&
+            v.playUrls.isNotEmpty,
+      );
+      final freshAudio = needsAudio
+          ? dash?.audio?.firstWhereOrNull(
+              (a) => a.id == audio?.code && a.playUrls.isNotEmpty,
+            )
+          : null;
+      if (freshVideo == null || (needsAudio && freshAudio == null)) return;
+      firstVideo = freshVideo;
+      videoUrl = _dashUrl(freshVideo.playUrls);
+      if (freshAudio != null) {
+        audioUrl = _dashUrl(freshAudio.playUrls, isAudio: true);
+      }
+      await playerInit(autoplay: true, retryFrom: target);
+    }
   }
 
   Future<void> playerInit({
@@ -781,6 +821,7 @@ class VideoDetailController extends GetxController
     Duration? retryFrom,
   }) async {
     Duration? seek = retryFrom ?? defaultST ?? playedTime;
+    final sourceCid = cid.value;
     if (retryFrom == null && seek == .zero) seek = null;
     seek ??= getFirstSegment();
     await plPlayerController.setDataSource(
@@ -801,6 +842,16 @@ class VideoDetailController extends GetxController
             ),
       seekTo: seek,
       manualBtrRetry: retryFrom != null,
+      renewBtrSource: isFileSource || data.dash == null
+          ? null
+          : (target, current) => _renewBtrPlayback(
+              target,
+              () =>
+                  current() &&
+                  !isClosed &&
+                  cid.value == sourceCid &&
+                  plPlayerController.cid == sourceCid,
+            ),
       duration: data.timeLength == null
           ? null
           : Duration(milliseconds: data.timeLength!),

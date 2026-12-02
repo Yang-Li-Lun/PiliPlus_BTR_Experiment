@@ -95,17 +95,21 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   bool _reopening = false;
   final _btrRecovery = BtrRecoveryBudget();
   final btrRetryPosition = Rxn<Duration>();
+  Future<void> Function(Duration, bool Function())? _renewBtrSource;
+  int? _renewBtrIntent;
   bool get btrRecoveryPending =>
       _btrPlayback?.transport != null &&
       _seekIntent.playRequested &&
-      (_reopening ||
+      (btrRetryPosition.value != null ||
+          _reopening ||
           _retryTimer?.isActive == true ||
           _btrPlayback!.readRecovery.failed ||
           isBuffering.value);
   int? get btrPlaybackIntentRevision =>
       _btrPlayback?.transport != null &&
           !_taskScope.closed &&
-          _btrOpenGeneration != _btrFailedGeneration
+          (_btrOpenGeneration != _btrFailedGeneration ||
+              btrRetryPosition.value != null)
       ? _seekIntent.revision
       : null;
   final _seekIntent = PlaybackSeekIntent();
@@ -744,6 +748,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     // 初始化播放位置
     Duration? seekTo,
     bool manualBtrRetry = false,
+    Future<void> Function(Duration, bool Function())? renewBtrSource,
     // 初始化播放速度
     double speed = 1.0,
     int? width,
@@ -773,6 +778,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _seekIntent.reset(playing: autoplay);
     _btrRecovery.interrupt();
     btrRetryPosition.value = null;
+    _renewBtrSource = renewBtrSource;
     return _sourceSequence.run((isCurrent) async {
       if (_taskScope.closed || !isCurrent()) return;
       await videoPlayerServiceHandler?.beginPlayback();
@@ -1729,6 +1735,17 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 播放视频
   Future<void> play({bool repeat = false, bool hideControls = true}) async {
     if (_playerCount == 0 || _taskScope.closed) return;
+    if (btrRetryPosition.value != null) {
+      final renewal = _retryFailedBtrSource();
+      // Initialization itself may call play while owning the source queue.
+      // The new source must be allowed to enter that queue after it releases.
+      if (_processing || _reopening) {
+        unawaited(renewal);
+      } else {
+        await renewal;
+      }
+      return;
+    }
     if (_btrFailedGeneration == _btrOpenGeneration) return;
     final intent = _seekIntent.requestPlaying(true);
     final player = _videoPlayerController;
@@ -2220,6 +2237,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       audioSessionHandler?.cancelPendingResume();
     }
     btrRetryPosition.value = null;
+    _renewBtrSource = null;
     _playerCount = 0;
     _seekIntent.reset();
     _btrOpenGeneration++;

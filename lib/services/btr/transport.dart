@@ -96,6 +96,7 @@ class BtrTrack {
   final _demands = <_Demand>{};
   int _nextDemand = 0;
   int _recoverableFailures = 0;
+  int? _failedOffset;
   int _latestGetGeneration = 0;
   int _reservedBytes = 0;
   Completer<void>? _capacityChanged;
@@ -247,6 +248,7 @@ class BtrTrack {
     );
     var sent = false;
     var delivered = 0;
+    int? rangeStart;
     var stage = 'discovery';
     var outcome = 'cancelled';
     var demandEnded = false;
@@ -323,10 +325,12 @@ class BtrTrack {
         );
       }
       if (!isHead) {
+        rangeStart = range.start;
         demand.mediaGet = true;
         if (demand.generation > _latestGetGeneration) {
           _latestGetGeneration = demand.generation;
           _recoverableFailures = 0;
+          _failedOffset = null;
         }
         for (final other in _demands) {
           other.rebalance?.call();
@@ -369,6 +373,17 @@ class BtrTrack {
           // Successfully handed to the loopback socket; not decoded-frame evidence.
           metrics.delivered(spec.kind, bytes.length);
           adaptive.delivered(bytes.length);
+          // A long GET can cross a previous fault minutes before it closes.
+          // Replayed prefixes and unrelated ranges do not prove recovery.
+          final failed = _failedOffset;
+          final start = range.start + delivered;
+          if (demand.generation == _latestGetGeneration &&
+              failed != null &&
+              start <= failed &&
+              start + bytes.length > failed) {
+            _recoverableFailures = 0;
+            _failedOffset = null;
+          }
           delivered += bytes.length;
           stage = 'upstream';
           demand
@@ -391,6 +406,7 @@ class BtrTrack {
       outcome = 'complete';
       if (!isHead && demand.generation == _latestGetGeneration) {
         _recoverableFailures = 0;
+        _failedOffset = null;
       }
     } catch (error) {
       if (!token.cancelled && error is! BtrCancelled) {
@@ -414,7 +430,10 @@ class BtrTrack {
             owner._readFailure(demand.generation, 'demand-exhausted');
           }
           final currentGeneration = demand.generation == _latestGetGeneration;
-          if (recoverable && currentGeneration) _recoverableFailures++;
+          if (recoverable && currentGeneration) {
+            _recoverableFailures++;
+            if (rangeStart != null) _failedOffset = rangeStart + delivered;
+          }
           // _piece already has a 3-attempt/25s bound. Allow a later native GET
           // to recover, but cap consecutive exhausted demands on this track.
           final mustEnd =

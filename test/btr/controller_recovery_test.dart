@@ -52,10 +52,12 @@ void main() {
       File('${root.path}/lib/plugin/pl_player/view/view.dart').readAsStringSync(),
       'void didChangeAppLifecycleState(',
     );
+    final detailSource = File('${root.path}/lib/pages/video/controller.dart').readAsStringSync();
     final manualRetry = method(
-      File('${root.path}/lib/pages/video/controller.dart').readAsStringSync(),
+      detailSource,
       'Future<void> retryBtrFromHere(',
     );
+    final renewSource = method(detailSource, 'Future<void> _renewBtrPlayback(');
     final historyStart = source.indexOf(
       "session?.metrics.playerOpening('source'",
     );
@@ -87,6 +89,7 @@ void main() {
       'Future<void> _recoverBtrSeekEof(',
       'void _checkBtrReadStall(',
       'Future<void> _stopTerminalBtr(',
+      'Future<void> _retryFailedBtrSource(',
     ].where(source.contains).map((marker) => method(source, marker)).join('\n');
     final native = File(
       '${root.path}/.toolchain/pub-cache/git/media-kit-73771ec38176be2d984a3049c28177bce23b54a0/media_kit/lib/src/player/native/player/real.dart',
@@ -105,6 +108,7 @@ void main() {
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:collection/collection.dart';
 import 'package:PiliPlus/services/btr/transport.dart';
 import 'package:PiliPlus/services/btr/scheduler.dart';
 import '${File('${root.path}/test/btr/fake_cdn.dart').uri}';
@@ -144,15 +148,34 @@ class BackgroundPlayer {
 }
 class RetryDetail {
   final cid = Value<int?>(7);
-  final plPlayerController = (cid: 7, btrRetryPosition: Value<Duration?>(null));
+  final plPlayerController = Subject();
   bool isClosed = false;
   final opens = <Duration?>[];
+  var firstVideo = Rendition(80, 'avc', 7, ['old-video']);
+  final currentAudioQa = (code: 3,);
+  final currLang = Value('zh');
+  String? audioUrl = 'old-audio', videoUrl = 'old-video';
+  final response = Completer<Success>();
+  final qualities = <int>[];
+  Future<Success?> _getVideoUrl(int quality) { qualities.add(quality); return response.future; }
+  String _dashUrl(List<String> urls, {bool isAudio = false}) => urls.first;
   Future<void> playerInit({required bool autoplay, Duration? retryFrom}) async {
     if (!autoplay) throw StateError('manual request did not request play');
     plPlayerController.btrRetryPosition.value = null;
     opens.add(retryFrom);
   }
+  $renewSource
   $manualRetry
+}
+class Rendition {
+  Rendition(this.id, this.codecs, this.codecid, this.playUrls);
+  final int id, codecid;
+  final String codecs;
+  final List<String> playUrls;
+}
+class Success {
+  Success(List<Rendition> video, List<Rendition> audio): response = (dash: (video: video, audio: audio),);
+  final ({({List<Rendition> video, List<Rendition> audio}) dash}) response;
 }
 class FileSource {}
 class Scope { bool closed = false; }
@@ -212,6 +235,10 @@ class Transport implements BtrTransport {
   Future<void> retirePlayerRequests() async { player.calls.add('retire'); seekRequiresPlayerRetirement = false; }
   Future<void> close() async { player.calls.add('transport-close'); }
 }
+class TerminalTrack implements BtrTrack {
+  bool terminal = true;
+  @override dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 typedef BtrPlayback = Session;
 class Session {
   Session(Player p): transport = Transport(p);
@@ -243,6 +270,9 @@ class Subject {
   int _btrOpenGeneration = 1, _btrFailedGeneration = -1;
   late final _btrRecovery = BtrRecoveryBudget(clock: () => _btrPlayback!.now);
   final btrRetryPosition = Value<Duration?>(null);
+  final cid = 7;
+  Future<void> Function(Duration, bool Function())? _renewBtrSource;
+  int? _renewBtrIntent;
   double playbackSpeed = 1;
   bool _processing = false, _reopening = false, isLive = false;
   bool Function()? _btrSourceIsCurrent;
@@ -742,6 +772,8 @@ Future<void> main() async {
   });
   await scenario('manual retry accepts only the visible failed video and saved target', () async {
     final d = RetryDetail(); const target = Duration(minutes: 14);
+    d.plPlayerController._renewBtrSource = d._renewBtrPlayback;
+    d.response.complete(Success([Rendition(80,'avc',7,['fresh-video'])], [Rendition(3,'aac',0,['fresh-audio'])]));
     d.plPlayerController.btrRetryPosition.value = target;
     await d.retryBtrFromHere(Duration.zero);
     d.cid.value = 8; await d.retryBtrFromHere(target);
@@ -750,6 +782,61 @@ Future<void> main() async {
     d.isClosed = false;
     await Future.wait([d.retryBtrFromHere(target), d.retryBtrFromHere(target)]);
     check(d.opens.length == 1 && d.opens.single == target, 'manual resume skipped or duplicated');
+    check(d.videoUrl == 'fresh-video' && d.audioUrl == 'fresh-audio' && d.qualities.single == 80, 'manual recovery reused stale URLs or switched quality');
+  });
+  await scenario('terminal audio refreshes both selected streams once from the current position', () async {
+    final d = RetryDetail(); final c = d.plPlayerController; final s = c._btrPlayback!;
+    c._renewBtrSource = d._renewBtrPlayback;
+    const target = Duration(minutes: 22);
+    c._videoPlayerController!.state.position = target;
+    s.transport.tracks['audio'] = TerminalTrack();
+    await Future.wait([c._stopTerminalBtr(s), c._stopTerminalBtr(s)]);
+    await c.play();
+    check(d.qualities.length == 1 && c._btrRecovery.spent, 'duplicate or unbudgeted source refresh');
+    d.response.complete(Success([Rendition(80,'hevc',12,['wrong']), Rendition(80,'avc',7,['fresh'])], [Rendition(3,'aac',0,['audio'])]));
+    await Future<void>.delayed(Duration.zero);
+    check(d.opens.single == target && d.videoUrl == 'fresh' && d.audioUrl == 'audio', 'lost target or selection');
+  });
+  await scenario('late renewal cannot override pause, source replacement or missing selected audio', () async {
+    for (final change in ['pause', 'replace', 'missing audio', 'api failure']) {
+      final d = RetryDetail(); final c = d.plPlayerController; final s = c._btrPlayback!;
+      c._renewBtrSource = d._renewBtrPlayback;
+      s.transport.tracks['video'] = TerminalTrack();
+      await c._stopTerminalBtr(s);
+      if (change == 'pause') await c.pause();
+      if (change == 'replace') c._btrOpenGeneration++;
+      if (change == 'api failure') {
+        d.response.completeError(StateError('unavailable'));
+      } else {
+        d.response.complete(Success([Rendition(80,'avc',7,['fresh'])], change == 'missing audio' ? [] : [Rendition(3,'aac',0,['audio'])]));
+      }
+      await Future<void>.delayed(Duration.zero);
+      check(d.opens.isEmpty && d.videoUrl == 'old-video' && c.btrRetryPosition.value != null, 'stale or partial renewal for '+change);
+    }
+  });
+  await scenario('manual play can renew after exhaustion while the source queue is owned', () async {
+    final c = Subject(); final s = c._btrPlayback!;
+    const target = Duration(minutes: 3);
+    c._videoPlayerController!.state.position = target;
+    final opens = <Duration>[];
+    c._renewBtrSource = (at, current) async {
+      await c._sourceSequence.runCurrent((valid) async {
+        if (!current() || !valid()) return;
+        opens.add(at);
+        c.btrRetryPosition.value = null;
+      });
+    };
+    c._btrRecovery.trySpend(target);
+    s.transport.tracks['video'] = TerminalTrack();
+    await c._stopTerminalBtr(s);
+    check(opens.isEmpty && c.btrRetryPosition.value == target, 'terminal event bypassed automatic budget');
+    await c._sourceSequence.runCurrent((_) async {
+      c._processing = true;
+      await c.play();
+      c._processing = false;
+    }).timeout(const Duration(seconds: 2));
+    await c._sourceSequence.runCurrent((_) async {});
+    check(opens.length == 1 && opens.single == target, 'manual play waited on its own queue');
   });
   await scenario('pause while automatic stop is in flight prevents playback', () async {
     final c = Subject(); final p = c._videoPlayerController!;

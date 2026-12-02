@@ -577,6 +577,44 @@ void main() {
   );
 
   test(
+    'a long GET rearms only after delivering bytes across the failed offset',
+    () async {
+      const start = 1000000;
+      var failFrom = start;
+      cdn.handler = (request, range, _) async {
+        if (range.start < failFrom) return false;
+        request.response.statusCode = 503;
+        await request.response.close();
+        return true;
+      };
+      Future<void> interruptedRead() async {
+        try {
+          await fetchLocal(urls['video']!, range: 'bytes=$start-1399999');
+        } on Exception {
+          // The proxy may already have sent 206 headers and a valid prefix.
+        }
+        await transport.settled;
+      }
+      int failures() => (transport.snapshot()['tracks'] as List)
+          .firstWhere((t) => t['kind'] == 'video')['recoverableDemandFailures'] as int;
+      await interruptedRead();
+      await interruptedRead();
+      expect(failures(), 2);
+      // Same long GET now delivers its 64 KiB head, then fails farther on.
+      failFrom += 65536;
+      await interruptedRead();
+      expect(metrics.deliveredByTrack['video'], 65536);
+      expect(failures(), 1);
+      expect(transport.tracks['video']!.terminal, isFalse);
+      // Replaying the same prefix without getting past the new fault is bounded.
+      await interruptedRead();
+      await interruptedRead();
+      expect(failures(), 3);
+      expect(transport.tracks['video']!.terminal, isTrue);
+    },
+  );
+
+  test(
     'consecutive exhausted upstream demands terminate after a finite budget',
     () async {
       cdn.handler = (r, range, n) async {
