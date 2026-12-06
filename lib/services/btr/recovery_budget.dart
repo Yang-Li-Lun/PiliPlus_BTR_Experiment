@@ -12,6 +12,7 @@ class BtrRecoveryBudget {
   final _attempts = <int>[];
   Object? _media;
   bool _spent = false;
+  bool _renewed = false;
   bool get spent => _spent;
   int? _healthySince, _lastAdvance, _lastFailureAt;
   Duration? _sample;
@@ -20,10 +21,11 @@ class BtrRecoveryBudget {
   void selectMedia(Object key) {
     interrupt();
     _lastFailureAt = null;
-    resumeAnchor = null;
     if (key == _media) return;
+    resumeAnchor = null;
     _media = key;
     _spent = false;
+    _renewed = false;
     _attempts.clear();
   }
 
@@ -33,8 +35,11 @@ class BtrRecoveryBudget {
   }
 
   /// Called only after the source queue rechecks ownership and read evidence.
-  bool trySpend(Duration target) {
-    if (_spent) return false;
+  bool trySpend(Duration target, {bool freshSource = false}) {
+    // Once the original source has failed, a fresh URL can still recover it.
+    // Both stages count towards the same per-video rolling limit.
+    if (freshSource ? _renewed : _spent) return false;
+    if (freshSource) _renewed = true;
     final now = _now();
     _attempts.removeWhere((at) => now - at >= _windowMs);
     _spent = true;
@@ -76,6 +81,7 @@ class BtrRecoveryBudget {
     _healthySince ??= now;
     if (now - _healthySince! < _stableMs) return false;
     _spent = false;
+    _renewed = false;
     resumeAnchor = null;
     interrupt();
     return true;

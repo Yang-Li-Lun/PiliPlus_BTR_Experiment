@@ -97,19 +97,22 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   final btrRetryPosition = Rxn<Duration>();
   Future<void> Function(Duration, bool Function())? _renewBtrSource;
   int? _renewBtrIntent;
+  bool _loadingRenewedBtr = false;
   bool get btrRecoveryPending =>
-      _btrPlayback?.transport != null &&
       _seekIntent.playRequested &&
-      (btrRetryPosition.value != null ||
-          _reopening ||
-          _retryTimer?.isActive == true ||
-          _btrPlayback!.readRecovery.failed ||
-          isBuffering.value);
+      (_loadingRenewedBtr ||
+          btrRetryPosition.value != null ||
+          (_btrPlayback?.transport != null &&
+              (_reopening ||
+                  _retryTimer?.isActive == true ||
+                  _btrPlayback!.readRecovery.failed ||
+                  isBuffering.value)));
   int? get btrPlaybackIntentRevision =>
-      _btrPlayback?.transport != null &&
-          !_taskScope.closed &&
-          (_btrOpenGeneration != _btrFailedGeneration ||
-              btrRetryPosition.value != null)
+      !_taskScope.closed &&
+          (_loadingRenewedBtr ||
+              btrRetryPosition.value != null ||
+              (_btrPlayback?.transport != null &&
+                  _btrOpenGeneration != _btrFailedGeneration))
       ? _seekIntent.revision
       : null;
   final _seekIntent = PlaybackSeekIntent();
@@ -778,12 +781,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _seekIntent.reset(playing: autoplay);
     _btrRecovery.interrupt();
     btrRetryPosition.value = null;
+    _loadingRenewedBtr = manualBtrRetry;
     _renewBtrSource = renewBtrSource;
     return _sourceSequence.run((isCurrent) async {
       if (_taskScope.closed || !isCurrent()) return;
-      await videoPlayerServiceHandler?.beginPlayback();
-      if (_taskScope.closed || !isCurrent()) return;
       try {
+        await videoPlayerServiceHandler?.beginPlayback();
+        if (_taskScope.closed || !isCurrent()) return;
         _processing = true;
         this.isLive = isLive;
         _videoType = videoType ?? VideoType.ugc;
@@ -847,6 +851,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         position.value = buffered.value = seekTo?.inSeconds ?? 0;
 
         dataStatus.value = .loaded;
+        _loadingRenewedBtr = false;
 
         if (autoFullScreenFlag && autoEnterFullScreen) {
           triggerFullScreen(status: true);
@@ -864,6 +869,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           debugPrint('plPlayer err:  $err');
         }
       } finally {
+        if (isCurrent()) _loadingRenewedBtr = false;
         _processing = false;
       }
     });
@@ -1557,11 +1563,27 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   Future<void> seek(Duration position, {bool isSeek = false}) async {
+    if (_loadingRenewedBtr && btrRetryPosition.value == null) {
+      // The previous native player may still own the surface while the new
+      // source is queued. Deliver only the latest seek after the handoff.
+      final revision = _seekIntent.beginSource(position);
+      await _sourceSequence.runCurrent((_) async {});
+      if (_taskScope.closed || revision != _seekIntent.seekRevision) return;
+    }
     _btrRecovery.interrupt();
     if (_btrRecovery.spent) _btrRecovery.resumeAnchor = position;
     _cancelSubForSeek();
     _retryTimer?.cancel();
     _retryTimer = null;
+    if (btrRetryPosition.value != null && !_taskScope.closed) {
+      // A failed transport cannot seek. Apply the latest target to its
+      // replacement, including when the previous URL lookup is still pending.
+      final playing = _seekIntent.playRequested;
+      _seekIntent.requestPlaying(playing);
+      btrRetryPosition.value = position;
+      if (playing) unawaited(_retryFailedBtrSource());
+      return;
+    }
     final player = _videoPlayerController;
     if (player == null || _taskScope.closed) return;
     final generation = _btrOpenGeneration;
@@ -1746,6 +1768,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }
       return;
     }
+    if (_loadingRenewedBtr) {
+      _seekIntent.requestPlaying(true);
+      return;
+    }
     if (_btrFailedGeneration == _btrOpenGeneration) return;
     final intent = _seekIntent.requestPlaying(true);
     final player = _videoPlayerController;
@@ -1789,6 +1815,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     bool isInterrupt = false,
     bool preserveIntent = false,
   }) async {
+    if (!preserveIntent && btrRetryPosition.value != null) {
+      dataStatus.value = DataStatus.error;
+    }
     if (!preserveIntent && _btrPlayback?.transport != null) {
       if (!isInterrupt) audioSessionHandler?.cancelPendingResume();
       _retryTimer?.cancel();

@@ -15,11 +15,13 @@ extension _BtrPlayerIntegration on PlPlayerController {
     final seek = _seekIntent.seekRevision;
     final intent = _seekIntent.requestPlaying(true);
     _renewBtrIntent = intent;
+    dataStatus.value = DataStatus.loaded;
     bool current() =>
         !_taskScope.closed &&
         _seekIntent.isCurrent(intent) &&
         _seekIntent.seekRevision == seek &&
         _btrOpenGeneration == generation &&
+        (_btrSourceIsCurrent?.call() ?? true) &&
         btrRetryPosition.value == target;
     try {
       await renew(target, current);
@@ -28,6 +30,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
     } finally {
       if (current()) {
         _seekIntent.requestPlaying(false);
+        dataStatus.value = DataStatus.error;
         SmartDialog.showToast('未能更新播放連線，請從此處重試');
       }
       if (_renewBtrIntent == intent) _renewBtrIntent = null;
@@ -62,15 +65,16 @@ extension _BtrPlayerIntegration on PlPlayerController {
               : _btrRecovery.resumeAnchor) ??
           Duration.zero;
       btrRetryPosition.value = target;
-      if (!stalled &&
-          _renewBtrSource != null &&
+      if (_renewBtrSource != null &&
           _seekIntent.playRequested &&
-          _btrRecovery.trySpend(target)) {
+          _btrRecovery.trySpend(target, freshSource: true)) {
         automaticIntent = _seekIntent.revision;
       } else {
         _seekIntent.requestPlaying(false);
       }
-      dataStatus.value = DataStatus.error;
+      dataStatus.value = automaticIntent == null
+          ? DataStatus.error
+          : DataStatus.loaded;
       isBuffering.value = false;
       playerStatus = .paused;
       _updatePlaybackState();
@@ -192,6 +196,14 @@ extension _BtrPlayerIntegration on PlPlayerController {
       waiting: waiting,
       eligible: eligible,
       failureAt: session.transport!.currentReadFailureAt,
+      prematureEnd:
+          session.readRecovery.abnormalCompleted &&
+          player.state.completed &&
+          _seekIntent.pendingTarget == null &&
+          player.state.position > Duration.zero &&
+          player.state.position == session.readRecovery.resumePosition &&
+          player.state.position + const Duration(seconds: 2) <
+              player.state.duration,
     )) {
       return;
     }

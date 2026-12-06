@@ -74,6 +74,18 @@ void main() {
     expect(budget.trySpend(position), isTrue);
   });
 
+  test('one fresh URL after native reopen shares the rolling limit', () {
+    expect(budget.trySpend(position), isTrue);
+    expect(budget.trySpend(position, freshSource: true), isTrue);
+    budget.selectMedia(('cid', 10));
+    expect(budget.trySpend(position, freshSource: true), isFalse);
+    for (var i = 0; i < 61; i++) {
+      tick();
+    }
+    expect(budget.trySpend(position), isTrue);
+    expect(budget.trySpend(position, freshSource: true), isFalse);
+  });
+
   test(
     'rolling window expires for a recovered video but not a continuing outage',
     () {

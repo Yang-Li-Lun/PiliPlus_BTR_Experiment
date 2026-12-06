@@ -10,14 +10,14 @@ class BtrReadRecovery {
   Duration? _stallPosition;
 
   /// A stationary clock alone is not a transport failure. Require prolonged
-  /// waiting AND either a latched classified native read failure or recent,
-  /// same-generation proxy/head failure evidence. Seek/load/progress reset both.
+  /// waiting and independent evidence of a failed read or premature native EOF.
   bool observeStall({
     required int now,
     required Duration position,
     required bool waiting,
     required bool eligible,
     required int? failureAt,
+    bool prematureEnd = false,
   }) {
     if (!eligible || !waiting) {
       _stallSince = null;
@@ -31,6 +31,7 @@ class BtrReadRecovery {
     if (_stallSince == null ||
         now - _stallSince! < 15000 ||
         (!failed &&
+            !prematureEnd &&
             (failureAt == null ||
                 failureAt < _stallSince! - 1000 ||
                 now - failureAt > 30000))) {

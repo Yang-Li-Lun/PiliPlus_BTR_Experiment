@@ -126,7 +126,7 @@ class SmartDialog { static void showToast(String text, {Duration? displayTime}) 
 class Utils { static void reportError(String text) {} }
 class EasyThrottle { static void throttle(String key, Duration d, void Function() f) => f(); }
 enum Beat { completed }
-enum DataStatus {error}
+enum DataStatus {error, loaded}
 enum Status {completed, paused, playing; bool get isCompleted => this == completed;}
 class Value<T> { Value(this.value); T value; }
 enum AppLifecycleState { paused, detached, resumed, inactive, hidden }
@@ -273,6 +273,7 @@ class Subject {
   final cid = 7;
   Future<void> Function(Duration, bool Function())? _renewBtrSource;
   int? _renewBtrIntent;
+  bool _loadingRenewedBtr = false;
   double playbackSpeed = 1;
   bool _processing = false, _reopening = false, isLive = false;
   bool Function()? _btrSourceIsCurrent;
@@ -664,6 +665,21 @@ Future<void> main() async {
     check(c.completionCount == 0, 'premature EOF accepted');
     check(c._retryTimer == null, 'EOF alone invented a read failure');
   });
+  await scenario('persistent mid-file EOF recovers, transient EOF and actual end do not', () => fast(() async {
+    for (final mode in ['stuck', 'cleared', 'end']) {
+      final c = Subject()..wire(); final p = c._videoPlayerController!;
+      final s = c._btrPlayback!;
+      p.state.position = mode == 'end' ? p.state.duration : const Duration(seconds: 37);
+      p.completedController.add(true);
+      c._checkBtrReadStall(s);
+      s.now = 14999; c._checkBtrReadStall(s);
+      check(c._retryTimer == null, 'early EOF recovery');
+      if (mode == 'cleared') p.state.completed = false;
+      s.now = 15000; c._checkBtrReadStall(s);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      check(p.calls.contains('open:37') == (mode == 'stuck'), 'wrong EOF recovery: '+mode);
+    }
+  }));
   await scenario('zero native errors plus sustained current transport stall reopens once', () => fast(() async {
     final c = Subject()..wire(); final p = c._videoPlayerController!;
     final s = c._btrPlayback!; p.state.position = const Duration(seconds: 37);
@@ -770,6 +786,57 @@ Future<void> main() async {
     check(c.btrRetryPosition.value == const Duration(minutes: 14), 'failed reopen lost resume target');
     check(!p.state.playing && c._btrFailedGeneration == c._btrOpenGeneration, 'failed recovery did not stop');
   });
+  await scenario('failed same-source reopen silently renews once and preserves position', () async {
+    final d = RetryDetail(); final c = d.plPlayerController; final p = c._videoPlayerController!;
+    const target = Duration(seconds: 47);
+    p.state.position = target;
+    p.onOpen = () async => throw StateError('read failed');
+    c._renewBtrSource = d._renewBtrPlayback;
+    await c.refreshPlayer(automatic: true);
+    check(d.qualities.length == 1 && c.dataStatus.value == DataStatus.loaded, 'lookup missing or manual button shown');
+    d.response.complete(Success([Rendition(80,'avc',7,['fresh'])], [Rendition(3,'aac',0,['audio'])]));
+    await Future<void>.delayed(Duration.zero);
+    check(d.opens.single == target, 'renewal lost position');
+  });
+  await scenario('seek during renewal uses latest target and a paused seek stays paused', () async {
+    for (final pause in [false, true]) {
+      final c = Subject(); final s = c._btrPlayback!;
+      final gate = Completer<void>(); final opens = <Duration>[];
+      c._renewBtrSource = (at, current) async {
+        await gate.future;
+        if (current()) { opens.add(at); c.btrRetryPosition.value = null; }
+      };
+      s.transport.tracks['audio'] = TerminalTrack();
+      await c._stopTerminalBtr(s);
+      if (pause) await c.pause();
+      const target = Duration(seconds: 52);
+      await c.seek(target);
+      gate.complete(); await Future<void>.delayed(Duration.zero);
+      if (pause) {
+        check(opens.isEmpty && c.btrRetryPosition.value == target && c.dataStatus.value == DataStatus.error, 'paused seek resumed or lost target');
+      } else {
+        check(opens.single == target, 'stale lookup overrode seek');
+      }
+    }
+  });
+  await scenario('pause and latest seek survive the native source handoff', () async {
+    final c = Subject(); final p = c._videoPlayerController!;
+    final gate = Completer<void>();
+    c._loadingRenewedBtr = true;
+    final load = c._sourceSequence.run((_) async {
+      await gate.future;
+      c._btrOpenGeneration++;
+      c._loadingRenewedBtr = false;
+    });
+    await c.play();
+    check(!p.state.playing && c._seekIntent.playRequested, 'started stale player');
+    final first = c.seek(const Duration(seconds: 25));
+    final last = c.seek(const Duration(seconds: 55));
+    await c.pause();
+    gate.complete();
+    await Future.wait([load, first, last]);
+    check(!p.calls.contains('seek:25') && p.state.position.inSeconds == 55 && !p.state.playing, 'handoff lost pause or latest seek');
+  });
   await scenario('manual retry accepts only the visible failed video and saved target', () async {
     final d = RetryDetail(); const target = Duration(minutes: 14);
     d.plPlayerController._renewBtrSource = d._renewBtrPlayback;
@@ -826,7 +893,7 @@ Future<void> main() async {
         c.btrRetryPosition.value = null;
       });
     };
-    c._btrRecovery.trySpend(target);
+    c._btrRecovery.trySpend(target, freshSource: true);
     s.transport.tracks['video'] = TerminalTrack();
     await c._stopTerminalBtr(s);
     check(opens.isEmpty && c.btrRetryPosition.value == target, 'terminal event bypassed automatic budget');
