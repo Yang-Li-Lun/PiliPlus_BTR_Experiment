@@ -1,3 +1,5 @@
+import 'package:PiliPlus/services/btr/native_failure_hint.dart';
+
 /// Evidence for one native load/seek, independent of proxy error arrival order.
 /// A network log is a read failure signal, not attribution to a CDN or socket.
 class BtrReadRecovery {
@@ -5,12 +7,36 @@ class BtrReadRecovery {
   bool abnormalCompleted = false;
   Duration? resumePosition;
   Duration? _previousPosition;
+  Duration? _lastPlayingPosition;
+  Duration _knownDuration = Duration.zero;
+  int? _pauseSince;
+  bool _triedUnpause = false;
+  bool get hasPlayed => _lastPlayingPosition != null;
   int revision = 0;
+
+  bool shouldUnpause(int now, {required bool unexpected}) {
+    if (!unexpected) {
+      _pauseSince = null;
+      return false;
+    }
+    _pauseSince ??= now;
+    if (_triedUnpause || now - _pauseSince! < 1500) return false;
+    return _triedUnpause = true;
+  }
+
+  Duration rememberDuration(Duration duration) {
+    if (duration > Duration.zero) _knownDuration = duration;
+    return _knownDuration;
+  }
+
+  Duration anchor(Duration position) =>
+      position > Duration.zero ? position : _lastPlayingPosition ?? position;
+
   int? _stallSince;
   Duration? _stallPosition;
 
-  /// A stationary clock alone is not a transport failure. Require prolonged
-  /// waiting and independent evidence of a failed read or premature native EOF.
+  /// Require prolonged waiting plus either read evidence or a confirmed
+  /// mid-film playback condition before reloading a source.
   bool observeStall({
     required int now,
     required Duration position,
@@ -18,6 +44,8 @@ class BtrReadRecovery {
     required bool eligible,
     required int? failureAt,
     bool prematureEnd = false,
+    bool emptyCache = false,
+    bool unexpectedPause = false,
   }) {
     if (!eligible || !waiting) {
       _stallSince = null;
@@ -32,13 +60,15 @@ class BtrReadRecovery {
         now - _stallSince! < 15000 ||
         (!failed &&
             !prematureEnd &&
+            !emptyCache &&
+            !unexpectedPause &&
             (failureAt == null ||
                 failureAt < _stallSince! - 1000 ||
                 now - failureAt > 30000))) {
       return false;
     }
     failed = true;
-    resumePosition ??= position;
+    resumePosition ??= anchor(position);
     return true;
   }
 
@@ -58,20 +88,29 @@ class BtrReadRecovery {
         text.contains('http://127.0.0.1:')) {
       return 'proxy-open';
     }
-    return null;
+    final hint = BtrNativeFailureHint.read(text)['failureHint'];
+    return switch (hint) {
+      'http-short-stream' ||
+      'http-reconnect-failed' ||
+      'connection-reset' ||
+      'http-response-read' ||
+      'http-url-read' => 'native-read',
+      _ => null,
+    };
   }
 
   bool record(String message, Duration position) {
     if (classify(message) == null) return false;
     failed = true;
-    resumePosition ??= position;
+    resumePosition ??= anchor(position);
     return true;
   }
 
   void reset() {
     failed = abnormalCompleted = false;
-    resumePosition = _previousPosition = null;
-    _stallSince = null;
+    resumePosition = _previousPosition = _lastPlayingPosition = null;
+    _pauseSince = _stallSince = null;
+    _triedUnpause = false;
     _stallPosition = null;
     revision++;
   }
@@ -83,9 +122,12 @@ class BtrReadRecovery {
       reset();
       _previousPosition = position;
     }
+    if (advancing && position > Duration.zero) _lastPlayingPosition = position;
   }
 
   bool acceptCompleted(Duration position, Duration duration, Duration? target) {
+    duration = rememberDuration(duration);
+    position = anchor(position);
     // An explicit seek to the end is completion; a target elsewhere is not.
     if (duration > Duration.zero && target != null && target >= duration) {
       reset();

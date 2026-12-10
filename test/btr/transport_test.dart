@@ -166,6 +166,37 @@ void main() {
     },
   );
 
+  test('a prefetched 503 recovers when the player reaches that range', () async {
+    final firstFault = Completer<void>();
+    var headReleased = false;
+    int? faultOffset;
+    var attempts = 0;
+    cdn.handler = (request, range, number) async {
+      if (range.start == 65536) {
+        await firstFault.future;
+        await Future<void>.delayed(const Duration(milliseconds: 1750));
+        headReleased = true;
+      } else if (range.start > 65536) {
+        faultOffset ??= range.start;
+        if (range.start == faultOffset) {
+          attempts++;
+          if (!headReleased) {
+            if (!firstFault.isCompleted) firstFault.complete();
+            request.response.statusCode = 503;
+            await request.response.close();
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    await start(stall: const Duration(seconds: 4));
+    expect(await fetchLocal(urls['video']!), orderedEquals(data));
+    expect(attempts, inInclusiveRange(2, 3));
+    expect(metrics.terminalFailures, 0);
+    expect(scheduler.active, 0);
+  });
+
   test('retry resumes a verified partial prefix with exact If-Range', () async {
     var broken = false;
     cdn.handler = (r, range, n) async {

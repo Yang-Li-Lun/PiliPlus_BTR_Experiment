@@ -106,6 +106,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
               (_reopening ||
                   _retryTimer?.isActive == true ||
                   _btrPlayback!.readRecovery.failed ||
+                  _btrPlayback!.readRecovery.abnormalCompleted ||
+                  (_btrPlayback!.readRecovery.hasPlayed &&
+                      _videoPlayerController?.state.playing == false &&
+                      _videoPlayerController?.state.completed == false) ||
                   isBuffering.value)));
   int? get btrPlaybackIntentRevision =>
       !_taskScope.closed &&
@@ -861,8 +865,15 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         if (isCurrent()) onInit?.call();
       } catch (err, stackTrace) {
         if (isCurrent()) {
-          if (manualBtrRetry) btrRetryPosition.value = seekTo;
-          dataStatus.value = DataStatus.error;
+          if (manualBtrRetry) {
+            _btrSourceIsCurrent = isCurrent;
+            btrRetryPosition.value = _seekIntent.pendingTarget ?? seekTo;
+          }
+          if (manualBtrRetry && _seekIntent.playRequested) {
+            _scheduleBtrSourceRenewal();
+          } else {
+            dataStatus.value = DataStatus.error;
+          }
         }
         if (kDebugMode) {
           debugPrint(stackTrace.toString());
@@ -1818,7 +1829,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (!preserveIntent && btrRetryPosition.value != null) {
       dataStatus.value = DataStatus.error;
     }
-    if (!preserveIntent && _btrPlayback?.transport != null) {
+    if (!preserveIntent &&
+        (_btrPlayback?.transport != null || btrRetryPosition.value != null)) {
       if (!isInterrupt) audioSessionHandler?.cancelPendingResume();
       _retryTimer?.cancel();
       _retryTimer = null;

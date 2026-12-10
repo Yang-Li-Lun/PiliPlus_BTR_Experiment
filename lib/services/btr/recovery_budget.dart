@@ -12,7 +12,8 @@ class BtrRecoveryBudget {
   final _attempts = <int>[];
   Object? _media;
   bool _spent = false;
-  bool _renewed = false;
+  int _renewals = 0;
+  int? _lastRenewal;
   bool get spent => _spent;
   int? _healthySince, _lastAdvance, _lastFailureAt;
   Duration? _sample;
@@ -25,7 +26,8 @@ class BtrRecoveryBudget {
     resumeAnchor = null;
     _media = key;
     _spent = false;
-    _renewed = false;
+    _renewals = 0;
+    _lastRenewal = null;
     _attempts.clear();
   }
 
@@ -34,12 +36,23 @@ class BtrRecoveryBudget {
     _sample = null;
   }
 
-  /// Called only after the source queue rechecks ownership and read evidence.
+  /// Each outage gets at most three fresh-source lookups. Independent faults
+  /// share the existing rolling limit with same-source native reopens.
+  Duration? get nextRenewalDelay {
+    if (_renewals >= 3) return null;
+    final now = _now();
+    _attempts.removeWhere((at) => now - at >= _windowMs);
+    var next = now;
+    if (_attempts.length >= 3) next = _attempts.first + _windowMs;
+    if (_lastRenewal case final last?) {
+      final backoff = last + (_renewals == 1 ? 3000 : 12000);
+      if (backoff > next) next = backoff;
+    }
+    return Duration(milliseconds: next - now);
+  }
+
   bool trySpend(Duration target, {bool freshSource = false}) {
-    // Once the original source has failed, a fresh URL can still recover it.
-    // Both stages count towards the same per-video rolling limit.
-    if (freshSource ? _renewed : _spent) return false;
-    if (freshSource) _renewed = true;
+    if (freshSource ? nextRenewalDelay != Duration.zero : _spent) return false;
     final now = _now();
     _attempts.removeWhere((at) => now - at >= _windowMs);
     _spent = true;
@@ -47,6 +60,10 @@ class BtrRecoveryBudget {
     interrupt();
     if (_attempts.length >= 3) return false;
     _attempts.add(now);
+    if (freshSource) {
+      _renewals++;
+      _lastRenewal = now;
+    }
     return true;
   }
 
@@ -81,7 +98,8 @@ class BtrRecoveryBudget {
     _healthySince ??= now;
     if (now - _healthySince! < _stableMs) return false;
     _spent = false;
-    _renewed = false;
+    _renewals = 0;
+    _lastRenewal = null;
     resumeAnchor = null;
     interrupt();
     return true;

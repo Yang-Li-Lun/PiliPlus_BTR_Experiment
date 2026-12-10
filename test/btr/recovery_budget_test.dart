@@ -74,6 +74,20 @@ void main() {
     expect(budget.trySpend(position), isTrue);
   });
 
+  test('spaced URL renewals respect the window and stop during a persistent outage', () {
+    expect(budget.trySpend(position), isTrue);
+    expect(budget.trySpend(position, freshSource: true), isTrue);
+    expect(budget.nextRenewalDelay, const Duration(seconds: 3));
+    now = 3000;
+    expect(budget.trySpend(position, freshSource: true), isTrue);
+    expect(budget.nextRenewalDelay, const Duration(milliseconds: 597000));
+    now = 600000;
+    expect(budget.trySpend(position, freshSource: true), isTrue);
+    expect(budget.nextRenewalDelay, isNull);
+    now += 600000;
+    expect(budget.trySpend(position, freshSource: true), isFalse);
+  });
+
   test('one fresh URL after native reopen shares the rolling limit', () {
     expect(budget.trySpend(position), isTrue);
     expect(budget.trySpend(position, freshSource: true), isTrue);

@@ -49,11 +49,12 @@ class _Demand {
 }
 
 class _QueuedPiece {
-  _QueuedPiece(this.range, this.token, this.result) {
+  _QueuedPiece(this.range, this.token, this.demanded, this.result) {
     result.then((value) => completed = value);
   }
   final BtrRange range;
   final BtrCancel token;
+  final Completer<void> demanded;
   final Future<_PieceResult> result;
   _PieceResult? completed;
 }
@@ -650,6 +651,7 @@ class BtrTrack {
         if (_reservedBytes + piece.length > limit) break;
         final offset = cursor;
         final pieceToken = BtrCancel();
+        final demanded = Completer<void>();
         final unlinkPiece = scope.listen(pieceToken.cancel);
         Future<_PieceResult> run() async {
           try {
@@ -664,6 +666,7 @@ class BtrTrack {
               await _piece(
                 piece,
                 pieceToken,
+                demanded: demanded.future,
                 demand: demand,
                 isHead: () => offset == head,
                 priority: () =>
@@ -690,7 +693,7 @@ class BtrTrack {
             jobs.remove(finished);
           }),
         );
-        queue.add(_QueuedPiece(piece, pieceToken, task));
+        queue.add(_QueuedPiece(piece, pieceToken, demanded, task));
         reserved += piece.length;
         demand.reservedBytes = reserved;
         _reservedBytes += piece.length;
@@ -709,6 +712,7 @@ class BtrTrack {
           continue;
         }
         final entry = queue.removeFirst();
+        entry.demanded.complete();
         final result = await scope.bind(entry.result);
         if (result.error case final error?) throw error;
         yield result.bytes!;
@@ -733,19 +737,38 @@ class BtrTrack {
     BtrRange range,
     BtrCancel token, {
     required _Demand demand,
+    required Future<void> demanded,
     required bool Function() isHead,
     required int Function() priority,
   }) async {
     final scope = BtrCancel();
     final unlink = token.listen(scope.cancel);
-    final timer = Timer(const Duration(seconds: 25), scope.cancel);
+    const budget = Duration(seconds: 25);
+    final activeTime = Stopwatch()..start();
+    var timer = Timer(budget, scope.cancel);
     Uint8List? prefix;
     Object lastError = const BtrFailure('piece-failed');
     try {
       for (var round = 0; round < 3; round++) {
         scope.check();
         if (round > 0) {
-          await scope.delay(Duration(milliseconds: 500 * round));
+          // Retry once during prefetch. Reserve the last attempt for actual
+          // demand so a brief outage cannot poison a future range.
+          final wait = Stopwatch()..start();
+          if (round == 2 && !isHead()) {
+            activeTime.stop();
+            timer.cancel();
+            await scope.bind(demanded);
+            scope.check();
+            final remaining = budget - activeTime.elapsed;
+            if (remaining <= Duration.zero) {
+              throw const BtrFailure('piece-deadline');
+            }
+            activeTime.start();
+            timer = Timer(remaining, scope.cancel);
+          }
+          final delay = Duration(milliseconds: 500 * round) - wait.elapsed;
+          if (delay > Duration.zero) await scope.delay(delay);
           scope.check();
           metrics.retries++;
           metrics.event('retry', {'track': spec.kind, 'round': round});

@@ -3,6 +3,40 @@ part of '../../plugin/pl_player/controller.dart';
 // BTR recovery hooks share the controller's source/seek ownership. Keep these
 // private to this library; transport and policy remain independent modules.
 extension _BtrPlayerIntegration on PlPlayerController {
+  void _scheduleBtrSourceRenewal() {
+    if (_taskScope.closed ||
+        !_seekIntent.playRequested ||
+        !(_btrSourceIsCurrent?.call() ?? true)) {
+      return;
+    }
+    final target = btrRetryPosition.value;
+    if (target == null) return;
+    final delay = _btrRecovery.nextRenewalDelay;
+    if (_renewBtrSource == null || delay == null) {
+      _seekIntent.requestPlaying(false);
+      dataStatus.value = DataStatus.error;
+      return;
+    }
+    dataStatus.value = DataStatus.loaded;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    if (delay == Duration.zero &&
+        _btrRecovery.trySpend(target, freshSource: true)) {
+      unawaited(_retryFailedBtrSource());
+      return;
+    }
+    final intent = _seekIntent.revision;
+    final generation = _btrOpenGeneration;
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      if (_seekIntent.isCurrent(intent) &&
+          generation == _btrOpenGeneration &&
+          target == btrRetryPosition.value) {
+        _scheduleBtrSourceRenewal();
+      }
+    });
+  }
+
   Future<void> _retryFailedBtrSource() async {
     final renew = _renewBtrSource;
     final target = btrRetryPosition.value;
@@ -11,6 +45,8 @@ extension _BtrPlayerIntegration on PlPlayerController {
         _renewBtrIntent == _seekIntent.revision) {
       return;
     }
+    _retryTimer?.cancel();
+    _retryTimer = null;
     final generation = _btrOpenGeneration;
     final seek = _seekIntent.seekRevision;
     final intent = _seekIntent.requestPlaying(true);
@@ -28,12 +64,8 @@ extension _BtrPlayerIntegration on PlPlayerController {
     } catch (_) {
       // Keep the saved position available when the play URL request fails.
     } finally {
-      if (current()) {
-        _seekIntent.requestPlaying(false);
-        dataStatus.value = DataStatus.error;
-        SmartDialog.showToast('未能更新播放連線，請從此處重試');
-      }
       if (_renewBtrIntent == intent) _renewBtrIntent = null;
+      if (current()) _scheduleBtrSourceRenewal();
     }
   }
 
@@ -56,18 +88,17 @@ extension _BtrPlayerIntegration on PlPlayerController {
     int? automaticIntent;
     if (_btrSourceIsCurrent?.call() ?? true) {
       final observed =
-          session.readRecovery.resumePosition ?? player?.state.position;
+          session.readRecovery.resumePosition ??
+          session.readRecovery.anchor(player?.state.position ?? Duration.zero);
       final target =
           _seekIntent.pendingTarget ??
           resumeAt ??
-          (observed != null && observed > Duration.zero
-              ? observed
-              : _btrRecovery.resumeAnchor) ??
+          (observed > Duration.zero ? observed : _btrRecovery.resumeAnchor) ??
           Duration.zero;
       btrRetryPosition.value = target;
       if (_renewBtrSource != null &&
           _seekIntent.playRequested &&
-          _btrRecovery.trySpend(target, freshSource: true)) {
+          _btrRecovery.nextRenewalDelay != null) {
         automaticIntent = _seekIntent.revision;
       } else {
         _seekIntent.requestPlaying(false);
@@ -78,7 +109,6 @@ extension _BtrPlayerIntegration on PlPlayerController {
       isBuffering.value = false;
       playerStatus = .paused;
       _updatePlaybackState();
-      if (automaticIntent == null) SmartDialog.showToast('播放連線未恢復');
     }
     try {
       // Capture the player before the await; a stale failure must not pause a
@@ -100,7 +130,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
     if (automaticIntent != null && _seekIntent.isCurrent(automaticIntent)) {
       // A terminal callback can run inside the source queue. The fresh load
       // joins that queue after this callback has released the failed session.
-      unawaited(_retryFailedBtrSource());
+      _scheduleBtrSourceRenewal();
     }
   }
 
@@ -148,7 +178,11 @@ extension _BtrPlayerIntegration on PlPlayerController {
                     (session.readRecovery.failed ||
                         session.transport?.currentSeekHasLocalFailure == true)
               : session.readRecovery.abnormalCompleted ||
-                    (isBuffering.value && session.readRecovery.failed))) {
+                    (session.readRecovery.failed &&
+                        (isBuffering.value ||
+                            (session.readRecovery.hasPlayed &&
+                                _videoPlayerController?.state.playing ==
+                                    false))))) {
         refreshPlayer(automatic: true, recoverSeek: recoverSeek);
       }
     });
@@ -164,9 +198,32 @@ extension _BtrPlayerIntegration on PlPlayerController {
         _btrFailedGeneration == _btrOpenGeneration) {
       return;
     }
-    final waiting =
-        player.state.buffering || session.readRecovery.abnormalCompleted;
+    final duration = session.readRecovery.rememberDuration(
+      player.state.duration,
+    );
+    final anchor = session.readRecovery.anchor(player.state.position);
+    final midFilm =
+        _seekIntent.pendingTarget == null &&
+        anchor > Duration.zero &&
+        anchor + const Duration(seconds: 2) < duration;
     final eligible = _seekIntent.playRequested && !_processing && !_reopening;
+    final unexpectedPause =
+        midFilm &&
+        session.readRecovery.hasPlayed &&
+        !player.state.playing &&
+        !player.state.buffering &&
+        !player.state.completed &&
+        !session.readRecovery.abnormalCompleted;
+    if (session.readRecovery.shouldUnpause(
+      session.metrics.now(),
+      unexpected: eligible && unexpectedPause,
+    )) {
+      unawaited(_resumePausedBtr(player, session));
+    }
+    final waiting =
+        player.state.buffering ||
+        session.readRecovery.abnormalCompleted ||
+        unexpectedPause;
     if (_btrRecovery.observe(
       healthy:
           eligible &&
@@ -197,13 +254,16 @@ extension _BtrPlayerIntegration on PlPlayerController {
       eligible: eligible,
       failureAt: session.transport!.currentReadFailureAt,
       prematureEnd:
+          midFilm &&
           session.readRecovery.abnormalCompleted &&
           player.state.completed &&
-          _seekIntent.pendingTarget == null &&
-          player.state.position > Duration.zero &&
-          player.state.position == session.readRecovery.resumePosition &&
-          player.state.position + const Duration(seconds: 2) <
-              player.state.duration,
+          anchor == session.readRecovery.resumePosition,
+      unexpectedPause: unexpectedPause,
+      emptyCache:
+          midFilm &&
+          player.state.buffering &&
+          session.metrics.bufferAheadSeconds != null &&
+          session.metrics.bufferAheadSeconds! <= 0.5,
     )) {
       return;
     }
@@ -221,6 +281,34 @@ extension _BtrPlayerIntegration on PlPlayerController {
       });
     }
     _scheduleBtrReadRecovery(session);
+  }
+
+  Future<void> _resumePausedBtr(Player player, BtrPlayback session) async {
+    final intent = _seekIntent.revision;
+    final seek = _seekIntent.seekRevision;
+    try {
+      await player.lock.synchronized(() async {
+        if (_taskScope.closed ||
+            !_seekIntent.isCurrent(intent) ||
+            !_seekIntent.playRequested ||
+            seek != _seekIntent.seekRevision ||
+            !identical(session, _btrPlayback) ||
+            !identical(player, _videoPlayerController) ||
+            _processing ||
+            _reopening ||
+            _btrOpenGeneration == _btrFailedGeneration ||
+            !(_btrSourceIsCurrent?.call() ?? true) ||
+            player.state.playing ||
+            player.state.completed ||
+            player.state.buffering) {
+          return;
+        }
+        await player.play(synchronized: false);
+        session.metrics.event('player-unpause');
+      });
+    } catch (_) {
+      session.metrics.event('player-unpause-failed');
+    }
   }
 
   bool _handleBtrNativeError(String event) {

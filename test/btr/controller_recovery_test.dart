@@ -90,6 +90,8 @@ void main() {
       'void _checkBtrReadStall(',
       'Future<void> _stopTerminalBtr(',
       'Future<void> _retryFailedBtrSource(',
+      'void _scheduleBtrSourceRenewal(',
+      'Future<void> _resumePausedBtr(',
     ].where(source.contains).map((marker) => method(source, marker)).join('\n');
     final native = File(
       '${root.path}/.toolchain/pub-cache/git/media-kit-73771ec38176be2d984a3049c28177bce23b54a0/media_kit/lib/src/player/native/player/real.dart',
@@ -122,7 +124,7 @@ import 'package:PiliPlus/services/btr/recovery_budget.dart';
 const kDebugMode = false;
 void debugPrint(String message) {}
 class PlayerLog { PlayerLog({required String prefix, required String level, required String text}); }
-class SmartDialog { static void showToast(String text, {Duration? displayTime}) {} }
+class SmartDialog { static int toasts = 0; static void showToast(String text, {Duration? displayTime}) { toasts++; } }
 class Utils { static void reportError(String text) {} }
 class EasyThrottle { static void throttle(String key, Duration d, void Function() f) => f(); }
 enum Beat { completed }
@@ -879,8 +881,97 @@ Future<void> main() async {
       }
       await Future<void>.delayed(Duration.zero);
       check(d.opens.isEmpty && d.videoUrl == 'old-video' && c.btrRetryPosition.value != null, 'stale or partial renewal for '+change);
+      await c.pause();
     }
   });
+  await scenario('two-hour simulated timeline reaches one natural end after independent interruptions', () => fast(() async {
+    final c = Subject()..wire(), p = c._videoPlayerController!, s = c._btrPlayback!;
+    final toasts = SmartDialog.toasts;
+    p.state..duration = const Duration(hours: 2)..playing = true..completed = false;
+    for (var second = 1; second < 7200; second++) {
+      s.now += 1000;
+      final position = Duration(seconds: second);
+      p.state.position = position;
+      s.readRecovery.position(position, advancing: true);
+      c._checkBtrReadStall(s);
+      if (second == 1200 || second == 5700) {
+        p.state..completed = true..playing = false;
+        p.completedController.add(true);
+        c._checkBtrReadStall(s);
+        s.now += 15000; c._checkBtrReadStall(s);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        check(p.state.position == position && p.state.playing, 'mid-film EOF required user input');
+      } else if (second == 3300) {
+        p.state.playing = false;
+        c._checkBtrReadStall(s); s.now += 1500; c._checkBtrReadStall(s);
+        await Future<void>.delayed(Duration.zero);
+        check(p.state.playing && p.state.position == position, 'native pause did not resume');
+      }
+    }
+    p.state..position = p.state.duration..completed = true..playing = false;
+    p.completedController.add(true);
+    check(c.completionCount == 1 && c.btrRetryPosition.value == null && SmartDialog.toasts == toasts, 'early completion or retry prompt');
+    check(p.calls.where((x) => x.startsWith('open:')).join(',') == 'open:1200,open:5700', 'unexpected native reloads');
+  }));
+  await scenario('a native mid-film pause resumes in place only for active play intent', () async {
+    for (final mode in ['native', 'user', 'source', 'natural end']) {
+      final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;
+      const target = Duration(seconds: 50);
+      s.readRecovery.position(target, advancing: true);
+      p.state..position = target..completed = false..playing = false;
+      c._checkBtrReadStall(s);
+      if (mode == 'user') await c.pause();
+      if (mode == 'source') c._btrSourceIsCurrent = () => false;
+      if (mode == 'natural end') p.state..completed = true..position = p.state.duration;
+      s.now = 1500; c._checkBtrReadStall(s);
+      await Future<void>.delayed(Duration.zero);
+      check(p.state.playing == (mode == 'native') && !p.calls.contains('stop') && !p.calls.contains('replay:0'), 'wrong in-place resume: '+mode);
+    }
+  });
+  await scenario('transient renewal API failure resumes without a click', () async {
+    final c = Subject(), attempts = <Duration>[];
+    final s = c._btrPlayback!;
+    const target = Duration(minutes: 22);
+    c._videoPlayerController!.state.position = target;
+    s.transport.tracks['audio'] = TerminalTrack();
+    c._renewBtrSource = (at, current) async {
+      attempts.add(at);
+      if (attempts.length == 1) throw const SocketException('fixture');
+      if (current()) c.btrRetryPosition.value = null;
+    };
+    await runZoned(() async {
+      await c._stopTerminalBtr(s);
+      await Future<void>.delayed(Duration.zero);
+      check(c.dataStatus.value == DataStatus.loaded && c._seekIntent.playRequested, 'transient API failure asked for manual retry');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      check(attempts.length == 2 && attempts.every((at) => at == target) && c.btrRetryPosition.value == null, 'fresh lookup never resumed');
+    }, zoneSpecification: ZoneSpecification(createTimer: (self, parent, zone, duration, callback) {
+      if (duration >= const Duration(seconds: 1)) {
+        return parent.createTimer(zone, const Duration(milliseconds: 5), () { s.now += duration.inMilliseconds; callback(); });
+      }
+      return parent.createTimer(zone, duration, callback);
+    }));
+  });
+  await scenario('mid-file EOF survives a native position and duration reset', () => fast(() async {
+    final c = Subject()..wire(), p = c._videoPlayerController!, s = c._btrPlayback!;
+    const target = Duration(minutes: 42);
+    p.state..playing = true..completed = false..position = target..duration = const Duration(hours: 2);
+    s.readRecovery.position(target, advancing: true);
+    c._checkBtrReadStall(s);
+    p.state..playing = false..completed = true..position = Duration.zero..duration = Duration.zero;
+    p.completedController.add(true);
+    c._checkBtrReadStall(s); s.now = 15000; c._checkBtrReadStall(s);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    check(c.completionCount == 0 && p.calls.contains('open:2520'), 'false end switched episode or lost position');
+  }));
+  await scenario('mid-film empty cache sustained without a native read error recovers', () => fast(() async {
+    final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;
+    p.state..completed = false..playing = true..buffering = true..position = const Duration(seconds: 52);
+    s.metrics.bufferAheadSeconds = 0; c.isBuffering.value = true;
+    c._checkBtrReadStall(s); s.now = 15000; c._checkBtrReadStall(s);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    check(p.calls.contains('open:52'), 'dry buffering required manual refresh');
+  }));
   await scenario('manual play can renew after exhaustion while the source queue is owned', () async {
     final c = Subject(); final s = c._btrPlayback!;
     const target = Duration(minutes: 3);
