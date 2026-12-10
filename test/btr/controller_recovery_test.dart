@@ -48,6 +48,15 @@ void main() {
     final seek = method(source, 'Future<void> seek(');
     final play = method(source, 'Future<void> play({');
     final pause = method(source, 'Future<void> pause({');
+    final systemPause = method(source, 'static Future<void>? pauseIfExists(');
+    final pending = source.substring(
+      source.indexOf('bool get btrRecoveryPending'),
+      source.indexOf('int? get btrPlaybackIntentRevision'),
+    );
+    const pausedGetter = 'bool get _btrPausedDuringPlayback';
+    final pausedDuringPlayback = source.contains(pausedGetter)
+        ? block(source, source.indexOf(pausedGetter))
+        : '';
     final lifecycle = method(
       File('${root.path}/lib/plugin/pl_player/view/view.dart').readAsStringSync(),
       'void didChangeAppLifecycleState(',
@@ -93,9 +102,10 @@ void main() {
       'void _scheduleBtrSourceRenewal(',
       'Future<void> _resumePausedBtr(',
     ].where(source.contains).map((marker) => method(source, marker)).join('\n');
-    final native = File(
-      '${root.path}/.toolchain/pub-cache/git/media-kit-73771ec38176be2d984a3049c28177bce23b54a0/media_kit/lib/src/player/native/player/real.dart',
-    ).readAsStringSync();
+    final nativeLib = '${root.path}/.toolchain/pub-cache/git/media-kit-73771ec38176be2d984a3049c28177bce23b54a0/media_kit/lib';
+    final native = File('$nativeLib/src/player/native/player/real.dart').readAsStringSync();
+    final flagStart = native.indexOf("case 'pause':");
+    final playbackFlags = native.substring(flagStart, native.indexOf("case 'demuxer-cache-time':", flagStart));
     final nativeDispatch = block(
       native,
       native.indexOf(
@@ -108,8 +118,11 @@ void main() {
           '${root.path}/tool/btr_tests/.dart_tool/controller_recovery_fixture.dart',
         )..writeAsStringSync('''
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:ffi/ffi.dart';
+import '${File('$nativeLib/generated/libmpv/bindings.dart').uri}' as generated;
 import 'package:collection/collection.dart';
 import 'package:PiliPlus/services/btr/transport.dart';
 import 'package:PiliPlus/services/btr/scheduler.dart';
@@ -129,7 +142,7 @@ class Utils { static void reportError(String text) {} }
 class EasyThrottle { static void throttle(String key, Duration d, void Function() f) => f(); }
 enum Beat { completed }
 enum DataStatus {error, loaded}
-enum Status {completed, paused, playing; bool get isCompleted => this == completed;}
+enum Status {completed, paused, playing; bool get isCompleted => this == completed; bool get isPlaying => this == playing;}
 class Value<T> { Value(this.value); T value; }
 enum AppLifecycleState { paused, detached, resumed, inactive, hidden }
 class IOSPipHelper { static const isActive = false; }
@@ -192,6 +205,19 @@ class Player {
   final errorController = StreamController<String>.broadcast(sync: true);
   final logController = StreamController<PlayerLog>.broadcast(sync: true);
   final completedController = StreamController<bool>.broadcast(sync: true);
+  final playingController = StreamController<bool>.broadcast(sync: true);
+  final bufferingController = StreamController<bool>.broadcast(sync: true);
+  bool isBufferingStateChangeAllowed = false;
+  void nativeFlag(String key, bool enabled) {
+    using((arena) {
+      final flag = arena<Int32>()..value = enabled ? 1 : 0;
+      final prop = arena<generated.mpv_event_property>();
+      prop.ref..format = generated.mpv_format.MPV_FORMAT_FLAG..data = flag.cast();
+      switch (key) {
+        $playbackFlags
+      }
+    });
+  }
   late final stream = (buffer: const Stream<Duration>.empty(), error: errorController.stream, completed: completedController.stream);
   void nativeLog(String prefix, String level, String text) {
     $nativeDispatch
@@ -253,6 +279,10 @@ class Session {
 }
 class Subject {
   Subject() { _btrPlayback = Session(_videoPlayerController!); }
+  static Subject? _instance;
+  $systemPause
+  $pending
+  $pausedDuringPlayback
   final onlyPlayAudio = Value(false);
   final _statusListeners = <void Function(Status)>[];
   int completionCount = 0;
@@ -902,10 +932,15 @@ Future<void> main() async {
         await Future<void>.delayed(const Duration(milliseconds: 40));
         check(p.state.position == position && p.state.playing, 'mid-film EOF required user input');
       } else if (second == 3300) {
-        p.state.playing = false;
+        p.isPlayingStateChangeAllowed = true;
+        p.nativeFlag('core-idle', false);
+        p.nativeFlag('pause', true);
+        p.nativeFlag('core-idle', true);
+        s.metrics.bufferAheadSeconds = 12;
         c._checkBtrReadStall(s); s.now += 1500; c._checkBtrReadStall(s);
         await Future<void>.delayed(Duration.zero);
         check(p.state.playing && p.state.position == position, 'native pause did not resume');
+        p.nativeFlag('core-idle', false);
       }
     }
     p.state..position = p.state.duration..completed = true..playing = false;
@@ -926,6 +961,51 @@ Future<void> main() async {
       s.now = 1500; c._checkBtrReadStall(s);
       await Future<void>.delayed(Duration.zero);
       check(p.state.playing == (mode == 'native') && !p.calls.contains('stop') && !p.calls.contains('replay:0'), 'wrong in-place resume: '+mode);
+    }
+  });
+  await scenario('native pause with playable cache resumes in either flag order; cache wait alone stays native', () async {
+    for (final flags in [['pause', 'core-idle'], ['core-idle', 'pause'], ['paused-for-cache']]) {
+      final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;
+      const position = Duration(seconds: 47);
+      s.readRecovery.position(position, advancing: true);
+      s.metrics.bufferAheadSeconds = 12;
+      p.state..position = position..playing = true..completed = false;
+      p.isPlayingStateChangeAllowed = true;
+      p.nativeFlag('core-idle', false);
+      for (final flag in flags) {
+        p.nativeFlag(flag, true);
+        c._checkBtrReadStall(s);
+      }
+      final paused = flags.contains('pause');
+      check(p.state.buffering && p.state.playing != paused, 'incorrect native state');
+      for (final time in [1500, 5000, 16000]) {
+        s.now = time;
+        c._checkBtrReadStall(s);
+        await Future<void>.delayed(Duration.zero);
+      }
+      check(p.state.playing && p.state.position == position, 'stuck after '+flags.join(','));
+      final events = s.metrics.events.where((e) => e['event'] == 'player-unpause');
+      check(events.length == (paused ? 1 : 0), 'unexpected unpause count');
+      check(p.calls.isEmpty && !c._btrRecovery.spent && c.btrRetryPosition.value == null, 'unneeded reload or prompt');
+    }
+  });
+  await scenario('system pause during native idle cancels pending play intent', () async {
+    final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;
+    const position = Duration(seconds: 47);
+    s.readRecovery.position(position, advancing: true);
+    s.metrics.bufferAheadSeconds = 12;
+    p.state..position = position..playing = false..completed = false..buffering = true;
+    c.playerStatus = Status.paused;
+    Subject._instance = c;
+    try {
+      c._checkBtrReadStall(s);
+      await Subject.pauseIfExists();
+      s.now = 16000;
+      c._checkBtrReadStall(s);
+      await Future<void>.delayed(Duration.zero);
+      check(!c._seekIntent.playRequested && !p.state.playing, 'system pause was discarded during idle');
+    } finally {
+      Subject._instance = null;
     }
   });
   await scenario('transient renewal API failure resumes without a click', () async {

@@ -209,10 +209,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
     final eligible = _seekIntent.playRequested && !_processing && !_reopening;
     final unexpectedPause =
         midFilm &&
-        session.readRecovery.hasPlayed &&
-        !player.state.playing &&
-        !player.state.buffering &&
-        !player.state.completed &&
+        _btrPausedDuringPlayback &&
         !session.readRecovery.abnormalCompleted;
     if (session.readRecovery.shouldUnpause(
       session.metrics.now(),
@@ -298,9 +295,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
             _reopening ||
             _btrOpenGeneration == _btrFailedGeneration ||
             !(_btrSourceIsCurrent?.call() ?? true) ||
-            player.state.playing ||
-            player.state.completed ||
-            player.state.buffering) {
+            !_btrPausedDuringPlayback) {
           return;
         }
         await player.play(synchronized: false);

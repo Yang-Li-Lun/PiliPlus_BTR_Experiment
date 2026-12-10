@@ -98,6 +98,15 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Future<void> Function(Duration, bool Function())? _renewBtrSource;
   int? _renewBtrIntent;
   bool _loadingRenewedBtr = false;
+  bool get _btrPausedDuringPlayback {
+    final state = _videoPlayerController?.state;
+    // mpv also reports core-idle (media-kit buffering) on a native pause.
+    return _btrPlayback?.readRecovery.hasPlayed == true &&
+        state != null &&
+        !state.playing &&
+        !state.completed;
+  }
+
   bool get btrRecoveryPending =>
       _seekIntent.playRequested &&
       (_loadingRenewedBtr ||
@@ -107,9 +116,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
                   _retryTimer?.isActive == true ||
                   _btrPlayback!.readRecovery.failed ||
                   _btrPlayback!.readRecovery.abnormalCompleted ||
-                  (_btrPlayback!.readRecovery.hasPlayed &&
-                      _videoPlayerController?.state.playing == false &&
-                      _videoPlayerController?.state.completed == false) ||
+                  _btrPausedDuringPlayback ||
                   isBuffering.value)));
   int? get btrPlaybackIntentRevision =>
       !_taskScope.closed &&
@@ -623,8 +630,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     bool notify = true,
     bool isInterrupt = false,
   }) {
-    if (_instance?.playerStatus.isPlaying ?? false) {
-      return _instance?.pause(notify: notify, isInterrupt: isInterrupt);
+    final player = _instance;
+    if (player != null &&
+        (player.playerStatus.isPlaying || player.btrRecoveryPending)) {
+      return player.pause(notify: notify, isInterrupt: isInterrupt);
     }
     return null;
   }
