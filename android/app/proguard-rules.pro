@@ -1,2 +1,3 @@
 -keep class com.example.piliplus.AndroidHelper { public *; }
+-keep class com.alexmercerind.media_kit_video.VideoOutput { public static long frameTimestamp(long); }
 -keep class com.example.piliplus.AndroidHelper$ToDart { public *; }

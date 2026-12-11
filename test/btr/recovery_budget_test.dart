@@ -23,6 +23,51 @@ void main() {
     );
   }
 
+  FrozenVideoFrame? sample(int? stamp, {int advanceMs = 500, int gapMs = 500}) {
+    now += gapMs;
+    position += Duration(milliseconds: advanceMs);
+    return budget.videoProgress.observe(
+      now: now,
+      stamp: stamp,
+      position: position,
+      audioSeconds: null,
+      speed: 1,
+    );
+  }
+
+  test('missing timestamps, a never-moving clock and a withheld timer cannot prove a freeze', () {
+    for (final stamp in [null, 11, 12]) {
+      budget.selectMedia(stamp ?? 0);
+      for (var i = 0; i < 20; i++) {
+        expect(sample(stamp), isNull);
+      }
+    }
+    expect(sample(13), isNull);
+    expect(sample(13, gapMs: 30000, advanceMs: 30000), isNull);
+    for (var i = 0; i < 6; i++) {
+      expect(sample(13), isNull);
+    }
+    for (var i = 0; i < 20; i++) {
+      expect(sample(13, advanceMs: 0), isNull);
+    }
+  });
+
+  test('a source renewal keeps known frame timing and a different video starts with new evidence', () {
+    expect(sample(10), isNull);
+    expect(sample(11), isNull);
+    budget.selectMedia(('cid', 10));
+    expect(sample(20), isNull);
+    final lastSeen = position;
+    for (var i = 0; i < 11; i++) {
+      expect(sample(20), isNull);
+    }
+    expect(sample(20)?.position, lastSeen);
+    budget.selectMedia(('cid', 11));
+    for (var i = 0; i < 15; i++) {
+      expect(sample(20), isNull);
+    }
+  });
+
   test(
     'requires sixty wall seconds of movement at either slow or fast speed',
     () {

@@ -118,7 +118,7 @@ class BtrPlayback {
   void attach(
     Player player, {
     void Function()? onTerminalFailure,
-    void Function()? onReadStall,
+    void Function()? onPlaybackSample,
   }) {
     if (_closed) return;
     var terminalReported = false;
@@ -185,22 +185,20 @@ class BtrPlayback {
         }),
       );
     }
+    String read(String key) => BtrNativeProperty.read(player, key);
     _meter = Timer.periodic(const Duration(milliseconds: 500), (_) {
       reportTerminal();
       if (_closed) return;
-      onReadStall?.call();
       metrics.nativePlayerVolume = player.state.volume;
       if (transport != null) {
         metrics.sampleNativeAv(
-          (key) => key == 'hwdec-current'
-              ? BtrNativeProperty.read(player, key)
-              : player.getProperty(key),
+          read,
           includeVideoPipeline: const bool.fromEnvironment('BTR_DEVICE_TEST'),
         );
       }
       metrics.bufferAheadSeconds = transport != null
           ? BtrBufferAhead.read(
-              player.getProperty,
+              read,
               player.state.position.inMicroseconds / 1000000,
             )
           : observedBuffer == null
@@ -216,15 +214,16 @@ class BtrPlayback {
           player.state.duration.inMicroseconds / 1000000;
       try {
         final bytes = int.tryParse(
-          player.getProperty('demuxer-cache-state/total-bytes'),
+          read('demuxer-cache-state/total-bytes'),
         );
         metrics.nativeQueueBytes = bytes != null && bytes >= 0 ? bytes : null;
-        final rate = int.tryParse(player.getProperty('cache-speed'));
+        final rate = int.tryParse(read('cache-speed'));
         metrics.nativeInputBps = rate != null && rate >= 0 ? rate : null;
       } catch (_) {
         metrics.nativeQueueBytes = null;
         metrics.nativeInputBps = null;
       }
+      onPlaybackSample?.call();
     });
   }
 

@@ -183,12 +183,186 @@ extension _BtrPlayerIntegration on PlPlayerController {
                             (session.readRecovery.hasPlayed &&
                                 _videoPlayerController?.state.playing ==
                                     false))))) {
-        refreshPlayer(automatic: true, recoverSeek: recoverSeek);
+        _reopenPlayer(recoverSeek ? .seekRead : .read);
       }
     });
   }
 
-  void _checkBtrReadStall(BtrPlayback session) {
+  Future<void>? _reopenPlayer(PlayerReopenCause cause) {
+    final frozenFrame = cause is FrozenVideoFrame ? cause : null;
+    final automatic = cause != .user;
+    final recoverSeek = cause == .seekRead;
+    final session = _btrPlayback;
+    if (_taskScope.closed ||
+        _processing ||
+        _reopening ||
+        !(_btrSourceIsCurrent?.call() ?? true) ||
+        _btrFailedGeneration == _btrOpenGeneration) {
+      return null;
+    }
+    if (dataSource is FileSource) {
+      return null;
+    }
+    if (automatic && session?.transport != null) {
+      if (!_seekIntent.playRequested) return null;
+      if ((_seekIntent.pendingTarget != null &&
+              !(recoverSeek &&
+                  (session!.readRecovery.failed ||
+                      session.transport!.currentSeekHasLocalFailure))) ||
+          (_btrRecovery.spent && frozenFrame == null)) {
+        session!.metrics.event('player-reopen-skipped', {
+          'reason': _btrRecovery.spent ? 'retry-budget' : 'seek-pending',
+        });
+        return null;
+      }
+    }
+    if (_videoPlayerController case final ctr? when (ctr.current.isNotEmpty)) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _reopening = true;
+      var media = ctr.current.last;
+      final target =
+          _seekIntent.pendingTarget ??
+          frozenFrame?.position ??
+          session?.readRecovery.resumePosition ??
+          ctr.state.position;
+      final seekRevision = _seekIntent.seekRevision;
+      final readRevision = session?.readRecovery.revision;
+      final playRevision = _seekIntent.revision;
+      if (!isLive) media = media.copyWith(start: target);
+      return _sourceSequence
+          .runCurrent((isCurrent) async {
+            if (!isCurrent() ||
+                _taskScope.closed ||
+                !identical(ctr, _videoPlayerController)) {
+              return;
+            }
+            // A queued retry must not unload a newer seek's current stream.
+            if (automatic && seekRevision != _seekIntent.seekRevision) {
+              session?.metrics.event('player-reopen-skipped', {
+                'reason': 'new-seek',
+              });
+              return;
+            }
+            // The timer may have fired before this operation obtained the
+            // source queue. Timeline progress in that wait invalidates the
+            // read evidence for non-seek recovery as well as seek recovery.
+            if (automatic &&
+                session?.transport != null &&
+                (frozenFrame != null
+                    ? _visibleVideoStamp(ctr) != frozenFrame.stamp
+                    : readRevision != session!.readRecovery.revision)) {
+              session!.metrics.event('player-reopen-skipped', {
+                'reason': frozenFrame != null
+                    ? 'frame-evidence-stale'
+                    : 'read-evidence-stale',
+              });
+              return;
+            }
+            if (automatic &&
+                recoverSeek &&
+                session?.readRecovery.failed != true &&
+                session?.transport?.currentSeekHasLocalFailure != true) {
+              session?.metrics.event('player-reopen-skipped', {
+                'reason': 'local-failure-stale',
+              });
+              return;
+            }
+            if (automatic && session?.transport != null) {
+              if (!_seekIntent.isCurrent(playRevision) ||
+                  !_seekIntent.playRequested ||
+                  !(_btrSourceIsCurrent?.call() ?? true) ||
+                  _btrFailedGeneration == _btrOpenGeneration) {
+                return;
+              }
+              if (!_btrRecovery.trySpend(target)) {
+                session!.metrics.event('player-recovery-exhausted', {
+                  'reason': frozenFrame != null ? cause.event : 'rolling-limit',
+                });
+                await _stopTerminalBtr(
+                  session,
+                  stalled: true,
+                  resumeAt: target,
+                );
+                return;
+              }
+            }
+            session?.metrics.playerOpening(
+              cause.event,
+              target.inMilliseconds,
+            );
+            try {
+              await ctr.stop();
+              // stop is the ownership boundary: only now may all old GETs retire.
+              await session?.transport?.retirePlayerRequests();
+              if (!isCurrent() ||
+                  _taskScope.closed ||
+                  !identical(session, _btrPlayback) ||
+                  _btrFailedGeneration == _btrOpenGeneration) {
+                return;
+              }
+              // A BTR seek during stop owns the new load's start position too.
+              if (!isLive && session?.transport != null) {
+                media = media.copyWith(
+                  start: _seekIntent.pendingTarget ?? target,
+                );
+              }
+              session?.readRecovery.reset();
+              _btrRecovery.videoProgress.reset();
+              await ctr.open(media, play: false);
+              if (!isCurrent() || _taskScope.closed) return;
+              if (_seekIntent.playRequested &&
+                  (!automatic ||
+                      session?.transport == null ||
+                      _seekIntent.isCurrent(playRevision))) {
+                if (session?.transport != null) {
+                  await _resumeAfterSeek(ctr);
+                } else {
+                  await ctr.play();
+                }
+              }
+              session?.metrics.event('player-open-ended', {
+                'outcome': 'command-complete',
+              });
+            } catch (_) {
+              session?.metrics.event('player-open-ended', {
+                'outcome': 'failed',
+              });
+              if (isCurrent() && !_taskScope.closed) {
+                if (automatic && session?.transport != null) {
+                  await _stopTerminalBtr(
+                    session!,
+                    stalled: true,
+                    resumeAt: _seekIntent.pendingTarget ?? target,
+                  );
+                } else {
+                  dataStatus.value = DataStatus.error;
+                }
+              }
+            }
+          })
+          .whenComplete(() => _reopening = false);
+    }
+    return null;
+  }
+
+  int? _visibleVideoStamp(Player player) {
+    if (onlyPlayAudio.value ||
+        !player.state.playing ||
+        player.state.buffering ||
+        player.state.completed ||
+        !_seekIntent.playRequested ||
+        _seekIntent.pendingTarget != null ||
+        !(isPipMode ||
+            (WidgetsBinding.instance.lifecycleState ==
+                    AppLifecycleState.resumed &&
+                PlPlayerController._isCurrVideoPage))) {
+      return null;
+    }
+    return BtrNativeProperty.frameTimestamp(player);
+  }
+
+  void _checkBtrPlayback(BtrPlayback session) {
     final player = _videoPlayerController;
     if (player == null ||
         session.transport == null ||
@@ -207,12 +381,25 @@ extension _BtrPlayerIntegration on PlPlayerController {
         anchor > Duration.zero &&
         anchor + const Duration(seconds: 2) < duration;
     final eligible = _seekIntent.playRequested && !_processing && !_reopening;
+    final now = session.metrics.now();
+    final stamp = eligible && midFilm ? _visibleVideoStamp(player) : null;
+    final frozenFrame = _btrRecovery.videoProgress.observe(
+      now: now,
+      stamp: stamp,
+      position: player.state.position,
+      audioSeconds: session.metrics.nativeAvProbe?['audio-pts'] as double?,
+      speed: playbackSpeed,
+    );
+    if (frozenFrame != null) {
+      _reopenPlayer(frozenFrame);
+      return;
+    }
     final unexpectedPause =
         midFilm &&
         _btrPausedDuringPlayback &&
         !session.readRecovery.abnormalCompleted;
     if (session.readRecovery.shouldUnpause(
-      session.metrics.now(),
+      now,
       unexpected: eligible && unexpectedPause,
     )) {
       unawaited(_resumePausedBtr(player, session));
@@ -245,7 +432,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
       _scheduleBtrReadRecovery(session);
     }
     if (!session.readRecovery.observeStall(
-      now: session.metrics.now(),
+      now: now,
       position: player.state.position,
       waiting: waiting,
       eligible: eligible,
@@ -322,7 +509,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
     )) {
       return false;
     }
-    _btrRecovery.interrupt();
+    _btrRecovery.interruptHealthyPeriod();
     session.metrics.event('native-read-failure', {
       'kind': BtrReadRecovery.classify(event)!,
       'localFailureObserved': session.transport!.currentSeekHasLocalFailure,

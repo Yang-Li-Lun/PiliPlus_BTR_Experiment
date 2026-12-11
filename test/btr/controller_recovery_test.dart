@@ -96,7 +96,9 @@ void main() {
       'bool _handleBtrNativeError(',
       'bool _acceptBtrCompleted(',
       'Future<void> _recoverBtrSeekEof(',
-      'void _checkBtrReadStall(',
+      'void _checkBtrPlayback(',
+      'int? _visibleVideoStamp(',
+      'Future<void>? _reopenPlayer(',
       'Future<void> _stopTerminalBtr(',
       'Future<void> _retryFailedBtrSource(',
       'void _scheduleBtrSourceRenewal(',
@@ -145,6 +147,14 @@ enum DataStatus {error, loaded}
 enum Status {completed, paused, playing; bool get isCompleted => this == completed; bool get isPlaying => this == playing;}
 class Value<T> { Value(this.value); T value; }
 enum AppLifecycleState { paused, detached, resumed, inactive, hidden }
+class WidgetsBinding {
+  static final instance = WidgetsBinding();
+  AppLifecycleState lifecycleState = AppLifecycleState.resumed;
+}
+typedef PlPlayerController = Subject;
+class BtrNativeProperty {
+  static int? frameTimestamp(Player player) => player.frameStamp;
+}
 class IOSPipHelper { static const isActive = false; }
 class BackgroundView {
   final plPlayerController = BackgroundPlayer();
@@ -198,6 +208,7 @@ class Media { Media(dynamic source, {Duration? start, dynamic extras}): start = 
 class State { bool completed = true, playing = false, buffering = false; final playlist = <Object>[]; Duration position = Duration.zero, buffer = Duration.zero, duration = const Duration(seconds: 120); }
 class NativeLock { Future<T> synchronized<T>(Future<T> Function() work) => work(); }
 class Player {
+  int? frameStamp;
   final lock = NativeLock();
   final state = State();
   final current = [Media(Duration.zero)];
@@ -283,6 +294,8 @@ class Subject {
   $systemPause
   $pending
   $pausedDuringPlayback
+  static bool _isCurrVideoPage = true;
+  bool isPipMode = false;
   final onlyPlayAudio = Value(false);
   final _statusListeners = <void Function(Status)>[];
   int completionCount = 0;
@@ -603,7 +616,7 @@ Future<void> main() async {
     check(s.readRecovery.failed && s.readRecovery.abnormalCompleted, 'read evidence lost');
     check(s.transport.currentReadFailureAt == null, 'test invented a proxy failure');
     c._processing = false;
-    (c as dynamic)._checkBtrReadStall(s);
+    (c as dynamic)._checkBtrPlayback(s);
     await Future<void>.delayed(const Duration(milliseconds: 40));
     check(p.calls.contains('open:37'), 'opening-time native failure was never reconsidered');
     check(c.completionCount == 0, 'read error became natural EOF');
@@ -641,7 +654,7 @@ Future<void> main() async {
         s.readRecovery.position(const Duration(seconds: 37), advancing: true);
         s.readRecovery.position(const Duration(seconds: 38), advancing: true);
       }
-      (c as dynamic)._checkBtrReadStall(s);
+      (c as dynamic)._checkBtrPlayback(s);
       await Future<void>.delayed(const Duration(milliseconds: 40));
       check(!p.calls.contains('stop'), 'deferred failure ignored guard: \$mode');
       check(c._retryTimer == null, 'deferred invalid evidence armed timer: \$mode');
@@ -655,10 +668,10 @@ Future<void> main() async {
     p.state.buffering = true; c.isBuffering.value = true;
     p.nativeLog('ffmpeg', 'error', 'HTTP error 503 Service Unavailable');
     check(s.transport.currentReadFailureAt == null, 'test invented a proxy failure');
-    (c as dynamic)._checkBtrReadStall(s);
-    s.now = 14999; (c as dynamic)._checkBtrReadStall(s);
+    (c as dynamic)._checkBtrPlayback(s);
+    s.now = 14999; (c as dynamic)._checkBtrPlayback(s);
     check(c._btrFailedGeneration == -1, 'short native wait stopped playback');
-    s.now = 15000; (c as dynamic)._checkBtrReadStall(s);
+    s.now = 15000; (c as dynamic)._checkBtrPlayback(s);
     await Future<void>.delayed(Duration.zero);
     check(c._btrFailedGeneration == c._btrOpenGeneration, 'native-only exhausted recovery waits forever');
     check(p.calls.contains('pause') && p.calls.contains('transport-close'), 'exhausted recovery did not clean up');
@@ -703,11 +716,11 @@ Future<void> main() async {
       final s = c._btrPlayback!;
       p.state.position = mode == 'end' ? p.state.duration : const Duration(seconds: 37);
       p.completedController.add(true);
-      c._checkBtrReadStall(s);
-      s.now = 14999; c._checkBtrReadStall(s);
+      c._checkBtrPlayback(s);
+      s.now = 14999; c._checkBtrPlayback(s);
       check(c._retryTimer == null, 'early EOF recovery');
       if (mode == 'cleared') p.state.completed = false;
-      s.now = 15000; c._checkBtrReadStall(s);
+      s.now = 15000; c._checkBtrPlayback(s);
       await Future<void>.delayed(const Duration(milliseconds: 40));
       check(p.calls.contains('open:37') == (mode == 'stuck'), 'wrong EOF recovery: '+mode);
     }
@@ -717,16 +730,16 @@ Future<void> main() async {
     final s = c._btrPlayback!; p.state.position = const Duration(seconds: 37);
     p.state.buffering = true; c.isBuffering.value = true;
     (s.transport as Transport).currentReadFailureAt = 0;
-    (c as dynamic)._checkBtrReadStall(s);
-    s.now = 14999; (c as dynamic)._checkBtrReadStall(s);
+    (c as dynamic)._checkBtrPlayback(s);
+    s.now = 14999; (c as dynamic)._checkBtrPlayback(s);
     check(c._retryTimer == null, 'short stall reopened');
-    s.now = 15000; (c as dynamic)._checkBtrReadStall(s);
+    s.now = 15000; (c as dynamic)._checkBtrPlayback(s);
     await Future<void>.delayed(const Duration(milliseconds: 40));
     check(p.calls.contains('open:37'), 'no-error stall never entered recovery');
     check(s.metrics.playerErrors == 0, 'fabricated native error');
     (s.transport as Transport).currentReadFailureAt = 15000;
-    (c as dynamic)._checkBtrReadStall(s);
-    s.now = 30000; (c as dynamic)._checkBtrReadStall(s);
+    (c as dynamic)._checkBtrPlayback(s);
+    s.now = 30000; (c as dynamic)._checkBtrPlayback(s);
     check(c._btrFailedGeneration == c._btrOpenGeneration && p.calls.contains('pause'), 'exhausted recovery buffers forever');
     check(p.calls.where((v) => v.startsWith('open:')).length == 1, 'unbounded reopen');
   }));
@@ -734,9 +747,9 @@ Future<void> main() async {
     final c = Subject()..wire(); final p = c._videoPlayerController!;
     final s = c._btrPlayback!; p.state.position = const Duration(seconds: 2);
     p.completedController.add(true);
-    (c as dynamic)._checkBtrReadStall(s);
+    (c as dynamic)._checkBtrPlayback(s);
     s.now = 2500; (s.transport as Transport).currentReadFailureAt = s.now;
-    s.now = 15000; (c as dynamic)._checkBtrReadStall(s);
+    s.now = 15000; (c as dynamic)._checkBtrPlayback(s);
     await Future<void>.delayed(const Duration(milliseconds: 40));
     check(p.calls.contains('open:2') && c.completionCount == 0, 'completed/local failure chain lost');
   }));
@@ -747,8 +760,8 @@ Future<void> main() async {
       if (mode != 'no-evidence') (s.transport as Transport).currentReadFailureAt = 0;
       if (mode == 'pause') c._seekIntent.requestPlaying(false);
       if (mode == 'source') c._btrSourceIsCurrent = () => false;
-      (c as dynamic)._checkBtrReadStall(s); s.now = 20000;
-      (c as dynamic)._checkBtrReadStall(s);
+      (c as dynamic)._checkBtrPlayback(s); s.now = 20000;
+      (c as dynamic)._checkBtrPlayback(s);
       check(c._retryTimer == null, 'invalid stall recovered: \$mode');
     }
   });
@@ -788,13 +801,13 @@ Future<void> main() async {
       p.state.buffering = c.isBuffering.value = false;
       for (var i = 0; i <= 60; i++) {
         s.now += 1000; p.state.position += const Duration(seconds: 1);
-        (c as dynamic)._checkBtrReadStall(s);
+        (c as dynamic)._checkBtrPlayback(s);
       }
       check(!c._btrRecovery.spent, 'healthy playback did not rearm');
     }
     check(c.btrRetryPosition.value == p.state.position, 'rolling limit lost position');
     s.now += 1800000;
-    (c as dynamic)._checkBtrReadStall(s);
+    (c as dynamic)._checkBtrPlayback(s);
     check(c._retryTimer == null && !p.state.playing, 'time alone restarted stopped playback');
   }));
   await scenario('background recovery resumes only on return with the original pause intent', () async {
@@ -923,12 +936,12 @@ Future<void> main() async {
       final position = Duration(seconds: second);
       p.state.position = position;
       s.readRecovery.position(position, advancing: true);
-      c._checkBtrReadStall(s);
+      c._checkBtrPlayback(s);
       if (second == 1200 || second == 5700) {
         p.state..completed = true..playing = false;
         p.completedController.add(true);
-        c._checkBtrReadStall(s);
-        s.now += 15000; c._checkBtrReadStall(s);
+        c._checkBtrPlayback(s);
+        s.now += 15000; c._checkBtrPlayback(s);
         await Future<void>.delayed(const Duration(milliseconds: 40));
         check(p.state.position == position && p.state.playing, 'mid-film EOF required user input');
       } else if (second == 3300) {
@@ -937,7 +950,7 @@ Future<void> main() async {
         p.nativeFlag('pause', true);
         p.nativeFlag('core-idle', true);
         s.metrics.bufferAheadSeconds = 12;
-        c._checkBtrReadStall(s); s.now += 1500; c._checkBtrReadStall(s);
+        c._checkBtrPlayback(s); s.now += 1500; c._checkBtrPlayback(s);
         await Future<void>.delayed(Duration.zero);
         check(p.state.playing && p.state.position == position, 'native pause did not resume');
         p.nativeFlag('core-idle', false);
@@ -948,17 +961,96 @@ Future<void> main() async {
     check(c.completionCount == 1 && c.btrRetryPosition.value == null && SmartDialog.toasts == toasts, 'early completion or retry prompt');
     check(p.calls.where((x) => x.startsWith('open:')).join(',') == 'open:1200,open:5700', 'unexpected native reloads');
   }));
+  await scenario('two-hour film finishes after two frozen textures while sound and position advance', () async {
+    final c = Subject()..wire(), p = c._videoPlayerController!, s = c._btrPlayback!;
+    final opened = <int>[];
+    final faults = [2940, 6300];
+    var frozen = false, ticks = 0;
+    final toasts = SmartDialog.toasts;
+    p.state..duration = const Duration(hours: 2)..playing = true..completed = false;
+    p.frameStamp = 1;
+    while (p.state.position < p.state.duration && ticks++ < 7250) {
+      s.now += 1000;
+      p.state.position += const Duration(seconds: 1);
+      s.readRecovery.position(p.state.position, advancing: true);
+      if (faults.isNotEmpty && p.state.position.inSeconds == faults.first) {
+        faults.removeAt(0); frozen = true;
+      }
+      if (!frozen) p.frameStamp = p.frameStamp! + 1000000000;
+      c._checkBtrPlayback(s);
+      if (c._reopening) {
+        await c._sourceSequence.runCurrent((_) async {});
+        check(frozen && p.state.playing && c.btrRetryPosition.value == null, 'unexpected stop or prompt');
+        opened.add(p.state.position.inSeconds); frozen = false;
+      }
+    }
+    check(opened.join(',') == '2939,6299', 'did not replay exactly from last moving image: \$opened');
+    check(!frozen && p.state.position == p.state.duration && c.completionCount == 0, 'missed end');
+    p.state..completed = true..playing = false;
+    p.completedController.add(true);
+    check(c.completionCount == 1 && SmartDialog.toasts == toasts, 'completion or manual intervention');
+    check(s.metrics.events.where((e) => e['reason'] == 'video-stall').length == 2, 'missing freeze evidence');
+  });
+  await scenario('audio PTS detects a frozen video clock and a second freeze silently renews both tracks', () async {
+    final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;
+    final renewed = <Duration>[];
+    c._renewBtrSource = (target, current) async {
+      check(current(), 'stale renewal');
+      renewed.add(target);
+      c.btrRetryPosition.value = null;
+    };
+    p.state..playing = true..completed = false;
+    for (var i = 0; i < 17; i++) {
+      s.now += 1000;
+      p.state.position = const Duration(seconds: 41);
+      p.frameStamp = i == 0 ? 1 : 2;
+      s.metrics.nativeAvProbe = {'audio-pts': 40.0 + i};
+      c._checkBtrPlayback(s);
+      if (c._reopening) await c._sourceSequence.runCurrent((_) async {});
+      if (renewed.isNotEmpty) break;
+    }
+    check(p.calls.where((x) => x.startsWith('open:')).join() == 'open:41', 'same-source restart');
+    check(renewed.single.inSeconds == 41 && c.btrRetryPosition.value == null, 'fresh source required a click');
+  });
+  await scenario('a queued frame recovery yields to a new frame, pause, seek, background or hidden video', () async {
+    for (final mode in ['frame', 'pause', 'seek', 'hidden', 'route', 'audio', 'source']) {
+      final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;
+      final held = Completer<void>();
+      final owner = c._sourceSequence.runCurrent((_) => held.future);
+      p.state..playing = true..completed = false;
+      for (var i = 0; i <= 8; i++) {
+        s.now += 1000; p.state.position = Duration(seconds: 40 + i);
+        p.frameStamp = i == 0 ? 1 : 2; c._checkBtrPlayback(s);
+      }
+      check(c._reopening, 'no queued recovery');
+      Future<void>? seek;
+      switch (mode) {
+        case 'frame': p.frameStamp = 3;
+        case 'pause': await c.pause();
+        case 'seek': seek = c.seek(const Duration(seconds: 70));
+        case 'hidden': WidgetsBinding.instance.lifecycleState = AppLifecycleState.hidden;
+        case 'route': Subject._isCurrVideoPage = false;
+        case 'audio': c.onlyPlayAudio.value = true;
+        case 'source': c._btrSourceIsCurrent = () => false;
+      }
+      held.complete(); await owner; await seek;
+      await c._sourceSequence.runCurrent((_) async {});
+      WidgetsBinding.instance.lifecycleState = AppLifecycleState.resumed;
+      Subject._isCurrVideoPage = true;
+      check(!c._btrRecovery.spent && !p.calls.contains('stop'), 'stale video recovery: \$mode');
+    }
+  });
   await scenario('a native mid-film pause resumes in place only for active play intent', () async {
     for (final mode in ['native', 'user', 'source', 'natural end']) {
       final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;
       const target = Duration(seconds: 50);
       s.readRecovery.position(target, advancing: true);
       p.state..position = target..completed = false..playing = false;
-      c._checkBtrReadStall(s);
+      c._checkBtrPlayback(s);
       if (mode == 'user') await c.pause();
       if (mode == 'source') c._btrSourceIsCurrent = () => false;
       if (mode == 'natural end') p.state..completed = true..position = p.state.duration;
-      s.now = 1500; c._checkBtrReadStall(s);
+      s.now = 1500; c._checkBtrPlayback(s);
       await Future<void>.delayed(Duration.zero);
       check(p.state.playing == (mode == 'native') && !p.calls.contains('stop') && !p.calls.contains('replay:0'), 'wrong in-place resume: '+mode);
     }
@@ -974,13 +1066,13 @@ Future<void> main() async {
       p.nativeFlag('core-idle', false);
       for (final flag in flags) {
         p.nativeFlag(flag, true);
-        c._checkBtrReadStall(s);
+        c._checkBtrPlayback(s);
       }
       final paused = flags.contains('pause');
       check(p.state.buffering && p.state.playing != paused, 'incorrect native state');
       for (final time in [1500, 5000, 16000]) {
         s.now = time;
-        c._checkBtrReadStall(s);
+        c._checkBtrPlayback(s);
         await Future<void>.delayed(Duration.zero);
       }
       check(p.state.playing && p.state.position == position, 'stuck after '+flags.join(','));
@@ -998,10 +1090,10 @@ Future<void> main() async {
     c.playerStatus = Status.paused;
     Subject._instance = c;
     try {
-      c._checkBtrReadStall(s);
+      c._checkBtrPlayback(s);
       await Subject.pauseIfExists();
       s.now = 16000;
-      c._checkBtrReadStall(s);
+      c._checkBtrPlayback(s);
       await Future<void>.delayed(Duration.zero);
       check(!c._seekIntent.playRequested && !p.state.playing, 'system pause was discarded during idle');
     } finally {
@@ -1037,10 +1129,10 @@ Future<void> main() async {
     const target = Duration(minutes: 42);
     p.state..playing = true..completed = false..position = target..duration = const Duration(hours: 2);
     s.readRecovery.position(target, advancing: true);
-    c._checkBtrReadStall(s);
+    c._checkBtrPlayback(s);
     p.state..playing = false..completed = true..position = Duration.zero..duration = Duration.zero;
     p.completedController.add(true);
-    c._checkBtrReadStall(s); s.now = 15000; c._checkBtrReadStall(s);
+    c._checkBtrPlayback(s); s.now = 15000; c._checkBtrPlayback(s);
     await Future<void>.delayed(const Duration(milliseconds: 40));
     check(c.completionCount == 0 && p.calls.contains('open:2520'), 'false end switched episode or lost position');
   }));
@@ -1048,7 +1140,7 @@ Future<void> main() async {
     final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;
     p.state..completed = false..playing = true..buffering = true..position = const Duration(seconds: 52);
     s.metrics.bufferAheadSeconds = 0; c.isBuffering.value = true;
-    c._checkBtrReadStall(s); s.now = 15000; c._checkBtrReadStall(s);
+    c._checkBtrPlayback(s); s.now = 15000; c._checkBtrPlayback(s);
     await Future<void>.delayed(const Duration(milliseconds: 40));
     check(p.calls.contains('open:52'), 'dry buffering required manual refresh');
   }));

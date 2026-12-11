@@ -18,6 +18,23 @@ subprojects {
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
 
+project(":media_kit_video") {
+    plugins.withId("com.android.library") {
+        val videoSources = layout.buildDirectory.dir("generated/videoOutput/java")
+        val sources = tasks.register<Sync>("prepareAndroidVideoSources") {
+            from(layout.projectDirectory.dir("src/main/java")) {
+                exclude("com/alexmercerind/media_kit_video/VideoOutput.java")
+            }
+            from(rootProject.layout.projectDirectory.dir("media-kit-video"))
+            into(videoSources)
+        }
+        extensions.configure<com.android.build.gradle.LibraryExtension> {
+            sourceSets.getByName("main").java.setSrcDirs(listOf(videoSources.get().asFile))
+        }
+        tasks.named("preBuild").configure { dependsOn(sources) }
+    }
+}
+
 subprojects {
     afterEvaluate {
         if (project.extensions.findByName("android") != null) {
