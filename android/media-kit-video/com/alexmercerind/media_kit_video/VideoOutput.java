@@ -39,7 +39,50 @@ import io.flutter.view.TextureRegistry;
 
 /** Flutter owns new-frame notification. Observe consumption without replacing its listener. */
 public class VideoOutput {
-    private static final ConcurrentHashMap<Long, SurfaceTexture> textures = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Long, FrameTexture> textures = new ConcurrentHashMap<>();
+
+    // Flutter keeps its listener, handler and repaint scheduling. Track which
+    // notification was actually latched, even on drivers with no timestamp.
+    private static final class FrameTexture extends SurfaceTexture {
+        private volatile long available;
+        private volatile long consumed;
+        private long lastTimestamp, latchedSequence;
+        private boolean timestampMoved;
+
+        FrameTexture() { super(0); }
+
+        @Override
+        public void setOnFrameAvailableListener(OnFrameAvailableListener listener, Handler handler) {
+            super.setOnFrameAvailableListener(listener == null ? null : texture -> {
+                available++;
+                listener.onFrameAvailable(texture);
+            }, handler);
+        }
+
+        @Override
+        public void updateTexImage() {
+            final long frame = available;
+            super.updateTexImage();
+            consumed = frame;
+        }
+
+        synchronized long progress() {
+            final long frame = consumed;
+            long timestamp;
+            try {
+                timestamp = getTimestamp();
+            } catch (IllegalStateException released) {
+                timestamp = 0;
+            }
+            if (timestamp <= 0 || timestamp != lastTimestamp) {
+                timestampMoved = timestamp > 0 && lastTimestamp > 0;
+                lastTimestamp = timestamp;
+                latchedSequence = frame;
+            }
+            final long shown = timestampMoved ? latchedSequence : frame;
+            return (shown << 1) | (available != shown ? 1 : 0);
+        }
+    }
     private final Object lock = new Object();
     private final TextureRegistry.SurfaceTextureEntry surfaceTextureEntry;
     private final Method newGlobalObjectRef;
@@ -62,9 +105,10 @@ public class VideoOutput {
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("Missing media_kit Android surface helper", e);
         }
-        surfaceTextureEntry = registry.createSurfaceTexture();
+        FrameTexture texture = new FrameTexture();
+        surfaceTextureEntry = registry.registerSurfaceTexture(texture);
         id = surfaceTextureEntry.id();
-        textures.put(handle, surfaceTextureEntry.surfaceTexture());
+        textures.put(handle, texture);
         AtomicBoolean first = new AtomicBoolean(true);
         surfaceTextureEntry.setOnFrameConsumedListener(() -> {
             if (first.getAndSet(false)) {
@@ -78,15 +122,10 @@ public class VideoOutput {
         });
     }
 
-    /** Timestamp of the buffer latched by Flutter, independent of the mpv timeline. */
-    public static long frameTimestamp(long handle) {
-        SurfaceTexture texture = textures.get(handle);
-        if (texture == null) return 0;
-        try {
-            return texture.getTimestamp();
-        } catch (IllegalStateException released) {
-            return 0;
-        }
+    /** Low bit means a producer notification is still waiting for Flutter. */
+    public static long frameProgress(long handle) {
+        FrameTexture texture = textures.get(handle);
+        return texture == null ? -1 : texture.progress();
     }
 
     public void dispose() {

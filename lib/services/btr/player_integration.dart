@@ -250,7 +250,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
             if (automatic &&
                 session?.transport != null &&
                 (frozenFrame != null
-                    ? _visibleVideoStamp(ctr) != frozenFrame.stamp
+                    ? !frozenFrame.stillPending(_visibleVideoStamp(ctr))
                     : readRevision != session!.readRecovery.revision)) {
               session!.metrics.event('player-reopen-skipped', {
                 'reason': frozenFrame != null
@@ -292,6 +292,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
               target.inMilliseconds,
             );
             try {
+              _sourceSequence.replacingPlayer = session?.transport != null;
               await ctr.stop();
               // stop is the ownership boundary: only now may all old GETs retire.
               await session?.transport?.retirePlayerRequests();
@@ -310,11 +311,9 @@ extension _BtrPlayerIntegration on PlPlayerController {
               session?.readRecovery.reset();
               _btrRecovery.videoProgress.reset();
               await ctr.open(media, play: false);
+              _sourceSequence.replacingPlayer = false;
               if (!isCurrent() || _taskScope.closed) return;
-              if (_seekIntent.playRequested &&
-                  (!automatic ||
-                      session?.transport == null ||
-                      _seekIntent.isCurrent(playRevision))) {
+              if (_seekIntent.playRequested) {
                 if (session?.transport != null) {
                   await _resumeAfterSeek(ctr);
                 } else {
@@ -339,6 +338,8 @@ extension _BtrPlayerIntegration on PlPlayerController {
                   dataStatus.value = DataStatus.error;
                 }
               }
+            } finally {
+              _sourceSequence.replacingPlayer = false;
             }
           })
           .whenComplete(() => _reopening = false);
@@ -349,7 +350,6 @@ extension _BtrPlayerIntegration on PlPlayerController {
   int? _visibleVideoStamp(Player player) {
     if (onlyPlayAudio.value ||
         !player.state.playing ||
-        player.state.buffering ||
         player.state.completed ||
         !_seekIntent.playRequested ||
         _seekIntent.pendingTarget != null ||
@@ -359,7 +359,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
                 PlPlayerController._isCurrVideoPage))) {
       return null;
     }
-    return BtrNativeProperty.frameTimestamp(player);
+    return BtrNativeProperty.frameProgress(player);
   }
 
   void _checkBtrPlayback(BtrPlayback session) {
@@ -388,6 +388,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
       stamp: stamp,
       position: player.state.position,
       audioSeconds: session.metrics.nativeAvProbe?['audio-pts'] as double?,
+      videoPacketSeconds: session.metrics.videoPacketSeconds,
       speed: playbackSpeed,
     );
     if (frozenFrame != null) {

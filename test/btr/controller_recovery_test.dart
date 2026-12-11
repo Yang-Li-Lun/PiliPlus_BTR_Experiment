@@ -75,6 +75,8 @@ void main() {
       source.indexOf('return isCurrent()', historyStart),
     );
     final refresh = method(source, 'Future<void>? refreshPlayer(');
+    final positionHandler = source.substring(source.indexOf('final wasSeeking ='),
+        source.indexOf('final posInSeconds = position.inSeconds;', source.indexOf('final wasSeeking =')));
     final resume = source.contains('Future<void> _resumeAfterSeek(')
         ? method(source, 'Future<void> _resumeAfterSeek(')
         : '';
@@ -153,7 +155,8 @@ class WidgetsBinding {
 }
 typedef PlPlayerController = Subject;
 class BtrNativeProperty {
-  static int? frameTimestamp(Player player) => player.frameStamp;
+  static int? frameProgress(Player player) => player.frameStamp == null
+      ? -1 : player.frameStamp! * 2 + (player.framePending ? 1 : 0);
 }
 class IOSPipHelper { static const isActive = false; }
 class BackgroundView {
@@ -209,6 +212,7 @@ class State { bool completed = true, playing = false, buffering = false; final p
 class NativeLock { Future<T> synchronized<T>(Future<T> Function() work) => work(); }
 class Player {
   int? frameStamp;
+  bool framePending = false;
   final lock = NativeLock();
   final state = State();
   final current = [Media(Duration.zero)];
@@ -271,7 +275,8 @@ class Transport implements BtrTransport {
   int? currentReadFailureAt;
   final tracks = <String, BtrTrack>{};
   void seek() { currentSeekHasLocalFailure = false; }
-  Future<void> retirePlayerRequests() async { player.calls.add('retire'); seekRequiresPlayerRetirement = false; }
+  Completer<void>? retiring;
+  Future<void> retirePlayerRequests() async { player.calls.add('retire'); await retiring?.future; seekRequiresPlayerRetirement = false; }
   Future<void> close() async { player.calls.add('transport-close'); }
 }
 class TerminalTrack implements BtrTrack {
@@ -300,6 +305,11 @@ class Subject {
   final _statusListeners = <void Function(Status)>[];
   int completionCount = 0;
   void _startWakeLockTimer() {}
+  void publishPosition(Duration position) {
+    final player = _videoPlayerController!;
+    player.state.position = position;
+    $positionHandler
+  }
   void makeHeartBeat(int value, {Beat? type}) { if (value == -1) completionCount++; }
   void wire() {
     final player = _videoPlayerController!;
@@ -976,6 +986,7 @@ Future<void> main() async {
       if (faults.isNotEmpty && p.state.position.inSeconds == faults.first) {
         faults.removeAt(0); frozen = true;
       }
+      p.framePending = frozen;
       if (!frozen) p.frameStamp = p.frameStamp! + 1000000000;
       c._checkBtrPlayback(s);
       if (c._reopening) {
@@ -991,6 +1002,90 @@ Future<void> main() async {
     check(c.completionCount == 1 && SmartDialog.toasts == toasts, 'completion or manual intervention');
     check(s.metrics.events.where((e) => e['reason'] == 'video-stall').length == 2, 'missing freeze evidence');
   });
+  await scenario('BTR seek with delayed callbacks or a failed command completes once at the real end', () async {
+    for (final mode in ['on-time', 'late', 'failed']) {
+      final c = Subject()..wire(), p = c._videoPlayerController!;
+      p.state..completed = false..playing = true..position = const Duration(seconds: 12);
+      p.lateEof = false;
+      p.failSeek = mode == 'failed';
+      await c.seek(const Duration(seconds: 40));
+      p.failSeek = false;
+      final first = mode == 'failed' ? 13 : mode == 'late' ? 43 : 40;
+      for (int n = first; n <= 120; n++) {
+        c.publishPosition(Duration(seconds: n));
+      }
+      p.state..playing = false..completed = true;
+      p.completedController.add(true);
+      await c._sourceSequence.runCurrent((_) async {});
+      check(c.completionCount == 1 && p.state.position.inSeconds == 120 &&
+          p.calls.where((v) => v == 'seek:40').length == 1, 'stale seek survived: ' + mode);
+    }
+  });
+  await scenario('sparse VFR from 3.9s to 12.1s never restarts, even with a frame briefly pending', () async {
+    final c = Subject()..wire(), p = c._videoPlayerController!, s = c._btrPlayback!;
+    p.state..completed = false..playing = true..duration = const Duration(seconds: 20);
+    for (var ms = 500; ms <= 20000; ms += 500) {
+      s.now = ms;
+      final hold = ms >= 4000 && ms < 12100;
+      p.frameStamp = hold ? 3900 : ms;
+      p.framePending = ms == 12000;
+      s.metrics.videoPacketSeconds = hold ? 12.1 : ms / 1000;
+      s.metrics.nativeAvProbe = {'audio-pts': ms / 1000};
+      c.publishPosition(Duration(milliseconds: ms));
+      c._checkBtrPlayback(s);
+      check(!c._reopening && !c._btrRecovery.spent, 'intentional hold caused a restart');
+    }
+    p.state..completed = true..playing = false;
+    p.completedController.add(true);
+    check(c.completionCount == 1 && p.calls.isEmpty, 'VFR did not complete naturally');
+  });
+  await scenario('two-hour playback survives buffering, missing surface and stale audio without intervention', () async {
+    final c = Subject()..wire(), p = c._videoPlayerController!, s = c._btrPlayback!;
+    final faults = <int>[1200, 2940, 6300], resumes = <int>[];
+    final toasts = SmartDialog.toasts;
+    int? fault;
+    p.state..duration = const Duration(hours: 2)..completed = false..playing = true;
+    for (var tick = 0; p.state.position < p.state.duration && tick < 7300; tick++) {
+      final n = p.state.position.inSeconds + 1;
+      s.now += 1000;
+      if (faults.isNotEmpty && n == faults.first) fault = faults.removeAt(0);
+      if (fault == null) p.frameStamp = n;
+      if (fault == 2940) p.frameStamp = null;
+      p.framePending = fault != null;
+      p.nativeFlag('paused-for-cache', fault == 1200);
+      s.metrics.nativeAvProbe = {'audio-pts': (fault == 6300 ? 6299 : n).toDouble()};
+      c.publishPosition(Duration(seconds: n));
+      c._checkBtrPlayback(s);
+      if (c._reopening) {
+        await c._sourceSequence.runCurrent((_) async {});
+        resumes.add(p.state.position.inSeconds);
+        check(fault != null && p.state.playing, 'unexpected reload or left paused');
+        fault = null;
+      }
+    }
+    check(resumes.join(',') == '1199,2939,6299' && p.state.position == p.state.duration,
+        'failed to recover automatically at the last good frame: ' + resumes.toString());
+    p.state..completed = true..playing = false;
+    p.completedController.add(true);
+    check(c.completionCount == 1 && c.btrRetryPosition.value == null && SmartDialog.toasts == toasts,
+        'completion or manual intervention');
+  });
+  await scenario('latest play intent wins during automatic replacement of the same source', () async {
+    for (final resume in [true, false]) {
+      final c = Subject(), p = c._videoPlayerController!;
+      p.state..playing = true..completed = false..position = const Duration(seconds: 30);
+      final transport = c._btrPlayback!.transport as Transport;
+      final gate = transport.retiring = Completer<void>();
+      final reopening = c.refreshPlayer(automatic: true);
+      await Future<void>.delayed(Duration.zero);
+      check(p.calls.contains('retire'), 'did not reach source retirement');
+      await c.pause();
+      if (resume) await c.play();
+      check(!p.state.playing, 'play was sent to the retired player');
+      gate.complete(); await reopening;
+      check(p.state.playing == resume && p.state.position.inSeconds == 30, 'lost latest play/pause');
+    }
+  });
   await scenario('audio PTS detects a frozen video clock and a second freeze silently renews both tracks', () async {
     final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;
     final renewed = <Duration>[];
@@ -1004,6 +1099,7 @@ Future<void> main() async {
       s.now += 1000;
       p.state.position = const Duration(seconds: 41);
       p.frameStamp = i == 0 ? 1 : 2;
+      p.framePending = i > 1;
       s.metrics.nativeAvProbe = {'audio-pts': 40.0 + i};
       c._checkBtrPlayback(s);
       if (c._reopening) await c._sourceSequence.runCurrent((_) async {});
@@ -1020,7 +1116,7 @@ Future<void> main() async {
       p.state..playing = true..completed = false;
       for (var i = 0; i <= 8; i++) {
         s.now += 1000; p.state.position = Duration(seconds: 40 + i);
-        p.frameStamp = i == 0 ? 1 : 2; c._checkBtrPlayback(s);
+        p.frameStamp = i == 0 ? 1 : 2; p.framePending = i > 1; c._checkBtrPlayback(s);
       }
       check(c._reopening, 'no queued recovery');
       Future<void>? seek;

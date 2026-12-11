@@ -8,6 +8,7 @@ class PlaybackSeekIntent {
   int _seekRevision = 0;
   Duration? _target;
   Duration? _lastPosition;
+  Duration? _progressStart;
   bool _commandCompleted = false;
   bool _eofRetried = false;
   Duration? get pendingTarget => _target;
@@ -44,14 +45,14 @@ class PlaybackSeekIntent {
   void sourceOpened(int revision) {
     if (revision != _seekRevision) return;
     _commandCompleted = true;
-    _lastPosition = null;
+    _lastPosition = _progressStart = null;
   }
 
   void reset({bool playing = false}) {
     requestPlaying(playing);
     _seekRevision++;
     _target = null;
-    _lastPosition = null;
+    _lastPosition = _progressStart = null;
     _commandCompleted = false;
   }
 
@@ -62,13 +63,27 @@ class PlaybackSeekIntent {
   }) {
     final previous = _lastPosition;
     _lastPosition = advancing ? position : null;
-    if (_commandCompleted &&
-        _target != null &&
-        previous != null &&
-        (!requireProgress ||
-            (advancing && (previous - _target!).inMilliseconds.abs() < 2500)) &&
-        position > previous &&
-        (position - _target!).inMilliseconds.abs() < 2500) {
+    final target = _target;
+    if (!_commandCompleted || target == null) return;
+    final near = (position - target).inMilliseconds.abs() < 2500;
+    if (!requireProgress) {
+      if (near && previous != null && position > previous) _target = null;
+      return;
+    }
+    // Progress callbacks may be coalesced past the landing window. A single
+    // discontinuity or a stale EOF is not evidence of sustained playback.
+    if (!advancing || previous == null || position < previous) {
+      _progressStart = advancing ? position : null;
+      return;
+    }
+    if (position == previous) return;
+    final landed = near && (previous - target).inMilliseconds.abs() < 2500;
+    if (previous < target && !landed) {
+      _progressStart = position;
+      return;
+    }
+    final start = _progressStart ??= previous;
+    if (landed || position - start >= const Duration(milliseconds: 2500)) {
       _target = null;
     }
   }
@@ -105,11 +120,16 @@ class PlaybackSeekIntent {
     var performed = false;
     Future<void> execute() async {
       if (!isCurrentSeek()) return;
-      await perform(isCurrentSeek);
+      try {
+        await perform(isCurrentSeek);
+      } catch (_) {
+        if (isCurrentSeek()) _target = null;
+        rethrow;
+      }
       if (!isCurrentSeek()) return;
       performed = true;
       _commandCompleted = true;
-      _lastPosition = null;
+      _lastPosition = _progressStart = null;
       // Carry pending EOF intent across coalesced seeks, including a seek
       // queued after the first native command has cleared completed.
       if ((_resumePending || (needsResume?.call() ?? false)) &&

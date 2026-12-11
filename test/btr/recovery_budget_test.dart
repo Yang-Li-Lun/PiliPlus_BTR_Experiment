@@ -28,7 +28,7 @@ void main() {
     position += Duration(milliseconds: advanceMs);
     return budget.videoProgress.observe(
       now: now,
-      stamp: stamp,
+      stamp: stamp == null ? null : stamp * 2 + 1,
       position: position,
       audioSeconds: null,
       speed: 1,
@@ -66,6 +66,19 @@ void main() {
     for (var i = 0; i < 15; i++) {
       expect(sample(20), isNull);
     }
+  });
+
+  test('ongoing due video packets without a surface submission confirm a stall', () {
+    FrozenVideoFrame? fault;
+    for (var i = 0; i <= 10; i++) {
+      fault = budget.videoProgress.observe(
+        now: i * 1000, position: Duration(seconds: i + 10), speed: 1,
+        audioSeconds: null, videoPacketSeconds: (i + 10).toDouble(),
+        stamp: i == 0 ? 2 : 4,
+      );
+      if (fault != null) break;
+    }
+    expect(fault?.position, const Duration(seconds: 11));
   });
 
   test(

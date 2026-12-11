@@ -4,9 +4,24 @@ import 'dart:math' as math;
 /// Last cached timestamp can belong to a disjoint range near EOF after seek.
 /// Only count the cached range containing the current playback position.
 abstract final class BtrBufferAhead {
-  static double? read(String Function(String) property, double position) {
+  static double? read(
+    String Function(String) property,
+    double position, {
+    void Function(double?)? onVideoPacket,
+  }) {
     try {
       final state = jsonDecode(property('demuxer-cache-state'));
+      if (state is Map && onVideoPacket != null) {
+        final streams = state['ts-per-stream'];
+        final video = streams is List
+            ? streams
+                  .whereType<Map>()
+                  .where((s) => s['type'] == 'video')
+                  .firstOrNull
+            : null;
+        final pts = video?['reader-pts'];
+        onVideoPacket(pts is num && pts.isFinite ? pts.toDouble() : null);
+      }
       if (state is! Map ||
           state['seekable-ranges'] is! List ||
           !position.isFinite ||

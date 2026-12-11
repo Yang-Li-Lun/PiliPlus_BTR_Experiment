@@ -3,6 +3,8 @@
 class PlaybackSourceSequence {
   Future<void> _settled = Future.value();
   int _revision = 0;
+  // Set by the current source owner while its native player is detached.
+  bool replacingPlayer = false;
 
   /// Superseded queued sources never open. A running source can check its
   /// revision after an await before publishing state or starting playback.

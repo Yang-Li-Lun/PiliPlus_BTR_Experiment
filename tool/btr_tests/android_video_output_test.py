@@ -20,6 +20,7 @@ stubs = {
     "android.os.Looper": "public class Looper { public static Looper getMainLooper(){return null;} }",
     "android.view.View": "public class View {}",
     "android.graphics.SurfaceTexture": """public class SurfaceTexture {
+        public SurfaceTexture() {} public SurfaceTexture(int texName) {}
         public interface OnFrameAvailableListener { void onFrameAvailable(SurfaceTexture t); }
         OnFrameAvailableListener listener; long incoming, latched;
         public void setOnFrameAvailableListener(OnFrameAvailableListener l){listener=l;}
@@ -38,6 +39,7 @@ stubs = {
             void setOnFrameConsumedListener(OnFrameConsumedListener l); void release();
         }
         SurfaceTextureEntry createSurfaceTexture();
+        SurfaceTextureEntry registerSurfaceTexture(android.graphics.SurfaceTexture texture);
     }""",
     "io.flutter.plugin.common.MethodChannel": """public class MethodChannel {
         public int first;
@@ -75,11 +77,19 @@ stubs = {
         public class FrameTest implements TextureRegistry, TextureRegistry.SurfaceTextureEntry {
             SurfaceTexture texture = new SurfaceTexture();
             OnFrameConsumedListener consumed;
-            SurfaceTextureWrapper wrapper = new SurfaceTextureWrapper(texture, () -> {
-                if(consumed != null) consumed.onFrameConsumed();
-            });
+            SurfaceTextureWrapper wrapper;
+            boolean withhold;
             public SurfaceTextureEntry createSurfaceTexture(){
-                texture.setOnFrameAvailableListener(t -> { wrapper.markDirty(); wrapper.updateTexImage(); });
+                return registerSurfaceTexture(texture);
+            }
+            public SurfaceTextureEntry registerSurfaceTexture(SurfaceTexture t){
+                texture = t;
+                wrapper = new SurfaceTextureWrapper(t, () -> {
+                    if(consumed != null) consumed.onFrameConsumed();
+                });
+                texture.setOnFrameAvailableListener(frame -> {
+                    wrapper.markDirty(); if(!withhold) wrapper.updateTexImage();
+                }, new android.os.Handler());
                 return this;
             }
             public long id(){return 42;} public void release(){wrapper.release();}
@@ -87,7 +97,7 @@ stubs = {
             public void setOnFrameConsumedListener(OnFrameConsumedListener l){consumed=l;}
             public static void main(String[] args) throws Exception {
                 FrameTest r = new FrameTest();
-                FlutterJNI.paint = r.wrapper::updateTexImage;
+                FlutterJNI.paint = () -> r.wrapper.updateTexImage();
                 MethodChannel ch = new MethodChannel();
                 VideoOutput out = new VideoOutput(17, ch, r);
                 r.texture.post(100);
@@ -102,12 +112,29 @@ stubs = {
                     return;
                 }
                 for(int i=3;i<=10000;i++) r.texture.post(i*100L);
-                var stamp = VideoOutput.class.getMethod("frameTimestamp",long.class);
-                if(actual!=200 || (long)stamp.invoke(null,17)!=1000000 || ch.first!=1)
+                var sample = VideoOutput.class.getMethod("frameProgress",long.class);
+                if(actual!=200 || (long)sample.invoke(null,17)!=20000 || ch.first!=1)
                     throw new AssertionError("dropped frame or duplicate first notification");
+                r.withhold = true;
+                r.texture.post(0);
+                if((long)sample.invoke(null,17)!=20001) throw new AssertionError("pending display");
+                r.wrapper.updateTexImage();
+                if((long)sample.invoke(null,17)!=20002) throw new AssertionError("zero timestamp");
+                r.texture.post(0);
+                r.wrapper.updateTexImage();
+                if((long)sample.invoke(null,17)!=20004) throw new AssertionError("repeated timestamp");
+                r.withhold = false;
+                r.texture.post(300); sample.invoke(null,17);
+                r.texture.post(400);
+                long moving = (long)sample.invoke(null,17);
+                r.texture.post(400);
+                if((long)sample.invoke(null,17)!=(moving | 1)) throw new AssertionError("stale latched timestamp");
+                r.texture.post(500);
+                if((long)sample.invoke(null,17)<=moving || ((long)sample.invoke(null,17)&1)!=0)
+                    throw new AssertionError("unconsumed frame not cleared");
                 out.dispose();
-                if((long)stamp.invoke(null,17)!=0) throw new AssertionError("stale texture");
-                System.out.println("PASS: 10000 frames, one first-frame notification, released handle unknown");
+                if((long)sample.invoke(null,17)!=-1) throw new AssertionError("stale texture");
+                System.out.println("PASS: 10000 frames, VFR idle, pending consumption, zero and repeated timestamps, release");
             }
         }""",
 }

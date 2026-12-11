@@ -9,9 +9,10 @@ abstract final class BtrNativeProperty {
   static final _output = JClass.forName(
     'com/alexmercerind/media_kit_video/VideoOutput',
   );
-  static final _timestamp = _output.staticMethodId('frameTimestamp', '(J)J');
+  static final _progress = _output.staticMethodId('frameProgress', '(J)J');
 
-  static int? frameTimestamp(Player player) {
+  // null excludes tracks without moving video. -1 is loss of a visible output.
+  static int? frameProgress(Player player) {
     if (!player.state.tracks.video.any(
       (track) =>
           track.selected &&
@@ -22,11 +23,9 @@ abstract final class BtrNativeProperty {
       return null;
     }
     try {
-      final stamp = _timestamp.call(_output, jlong.type, [player.handle]);
-      return stamp > 0 ? stamp : null;
+      return _progress.call(_output, jlong.type, [player.handle]);
     } catch (_) {
-      // An unavailable texture sample must leave the transport monitor running.
-      return null;
+      return -1;
     }
   }
 

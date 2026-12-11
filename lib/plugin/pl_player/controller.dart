@@ -1290,8 +1290,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           advancing:
               !btrSeek ||
               (player.state.playing &&
-                  !player.state.buffering &&
-                  !player.state.completed),
+                  !player.state.completed &&
+                  (player.state.duration <= Duration.zero ||
+                      position < player.state.duration)),
         );
         _btrPlayback?.readRecovery.position(
           position,
@@ -1642,8 +1643,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }
       return;
     }
-    if (_loadingRenewedBtr) {
+    if (_loadingRenewedBtr || _sourceSequence.replacingPlayer) {
       _seekIntent.requestPlaying(true);
+      if (repeat) await seekTo(Duration.zero);
       return;
     }
     if (_btrFailedGeneration == _btrOpenGeneration) return;

@@ -126,23 +126,25 @@ final class FrozenVideoFrame extends PlayerReopenCause {
   const FrozenVideoFrame(this.stamp, this.position) : super._('video-stall');
   final int stamp;
   final Duration position;
+
+  bool stillPending(int? sample) => sample == stamp;
 }
 
-/// A texture timestamp identifies a latched buffer, even for identical pictures.
-/// Playback position alone cannot show whether Flutter received a new image.
+/// The native sample contains the last consumed frame sequence and a pending
+/// producer notification in bit zero. A quiet producer can be a valid VFR hold.
 class BtrVideoProgress {
-  int? _stamp, _sampleAt;
-  int _frameAt = 0;
-  Duration _lastPosition = Duration.zero;
-  Duration _frameClock = Duration.zero;
-  Duration _framePosition = Duration.zero;
-  bool _usingAudio = false;
-  bool _observedMotion = false;
-  bool get waitingForFrame =>
-      _observedMotion && _sampleAt != null && _sampleAt! - _frameAt > 2000;
+  int? _sequence, _sampleAt, _dueSince;
+  int _frameAt = 0, _mediaAdvance = 0;
+  Duration _lastPosition = Duration.zero, _framePosition = Duration.zero;
+  double? _lastAudio, _lastVideoPacket;
+  bool _observedMotion = false, _awaitingFrame = false;
+  bool get waitingForFrame => _awaitingFrame;
 
   void reset({bool forgetMotion = false}) {
-    _stamp = _sampleAt = null;
+    _sequence = _sampleAt = _dueSince = null;
+    _lastAudio = _lastVideoPacket = null;
+    _awaitingFrame = false;
+    _mediaAdvance = 0;
     if (forgetMotion) _observedMotion = false;
   }
 
@@ -151,43 +153,79 @@ class BtrVideoProgress {
     required int? stamp,
     required Duration position,
     required double? audioSeconds,
+    double? videoPacketSeconds,
     required double speed,
   }) {
     if (stamp == null) {
       reset();
       return null;
     }
-    final previous = _sampleAt;
-    final elapsed = previous == null ? 0 : now - previous;
-    final hasAudio =
-        audioSeconds != null && audioSeconds.isFinite && audioSeconds >= 0;
-    final clock = hasAudio
-        ? Duration(milliseconds: (audioSeconds * 1000).round())
-        : position;
-    final advance = (clock - _lastPosition).inMilliseconds;
+    final elapsed = now - (_sampleAt ?? now);
+    final positionDelta = (position - _lastPosition).inMilliseconds;
+    final audioDelta = _deltaMs(audioSeconds, _lastAudio);
+    final packetDelta = _deltaMs(videoPacketSeconds, _lastVideoPacket);
+    final maxStep = elapsed * speed + 750;
+    final sequence = stamp < 0 ? null : stamp >> 1;
     final continuous =
-        previous != null &&
-        hasAudio == _usingAudio &&
+        _sampleAt != null &&
         elapsed >= 0 &&
         elapsed <= 2500 &&
-        advance >= 0 &&
-        advance <= elapsed * speed + 750;
-    if (continuous && advance > 0 && _stamp != stamp) _observedMotion = true;
-    if (!continuous || stamp != _stamp) {
+        positionDelta >= 0 &&
+        positionDelta <= maxStep;
+    final advanced = continuous && sequence != null && sequence != _sequence;
+    if (advanced && _sequence != null) _observedMotion = true;
+    if (!continuous || advanced) {
+      _dueSince = null;
       _frameAt = now;
-      _frameClock = clock;
       _framePosition = position;
+      _mediaAdvance = 0;
     }
+    final clockStep = audioDelta > positionDelta && audioDelta <= maxStep
+        ? audioDelta
+        : positionDelta;
+    if (continuous && !advanced) _mediaAdvance += clockStep;
+    if (sequence != null) _sequence = sequence;
+    _lastPosition = position;
+    _lastAudio = audioSeconds;
+    _lastVideoPacket = videoPacketSeconds;
     _sampleAt = now;
-    _stamp = stamp;
-    _lastPosition = clock;
-    _usingAudio = hasAudio;
-    if (_observedMotion &&
-        advance > 0 &&
-        now - _frameAt >= 6000 &&
-        clock - _frameClock >= const Duration(seconds: 2)) {
+
+    // A missing output after established motion, an unconsumed notification,
+    // or ongoing decoder input near presentation time corroborates a stall.
+    final duePacket =
+        packetDelta > 0 &&
+        packetDelta <= maxStep &&
+        videoPacketSeconds! <= position.inMicroseconds / 1000000 + 1;
+    final overdue = _observedMotion && (stamp < 0 || stamp.isOdd || duePacket);
+    if (overdue) {
+      if (_dueSince == null) {
+        _dueSince = now - _frameAt <= elapsed ? _frameAt : now;
+        if (_dueSince == now) _framePosition = position;
+        _mediaAdvance = continuous ? clockStep : 0;
+      }
+    } else {
+      _dueSince = null;
+    }
+    final waitingMs = now - (_dueSince ?? now);
+    _awaitingFrame = waitingMs > 2000;
+    if (overdue &&
+        clockStep > 0 &&
+        waitingMs >= 6000 &&
+        _mediaAdvance >= 2000) {
       return FrozenVideoFrame(stamp, _framePosition);
     }
     return null;
+  }
+
+  static int _deltaMs(double? current, double? previous) {
+    if (current == null ||
+        previous == null ||
+        !current.isFinite ||
+        !previous.isFinite ||
+        current < 0 ||
+        previous < 0) {
+      return 0;
+    }
+    return ((current - previous) * 1000).round();
   }
 }

@@ -196,10 +196,12 @@ class BtrPlayback {
           includeVideoPipeline: const bool.fromEnvironment('BTR_DEVICE_TEST'),
         );
       }
+      metrics.videoPacketSeconds = null;
       metrics.bufferAheadSeconds = transport != null
           ? BtrBufferAhead.read(
               read,
               player.state.position.inMicroseconds / 1000000,
+              onVideoPacket: (pts) => metrics.videoPacketSeconds = pts,
             )
           : observedBuffer == null
           ? null

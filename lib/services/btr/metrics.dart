@@ -71,6 +71,7 @@ class BtrMetrics {
   int? nativeQueueBytes;
   int? nativeInputBps;
   Map<String, Object?>? nativeAvProbe;
+  double? videoPacketSeconds;
   Map<String, Object?>? previousNativeAvProbe;
   Map<String, Object?>? nativeAvBeforeCompleted;
   Map<String, Object?>? nativeAvAtFirstError;
