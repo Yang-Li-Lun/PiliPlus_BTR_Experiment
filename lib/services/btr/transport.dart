@@ -248,6 +248,11 @@ class BtrTrack {
         }
       });
       final winner = Completer<BtrSample>();
+      // Only a weak first response pays this bounded grace period. Expedite
+      // already scheduled peers, retaining the weak response as a fallback.
+      final expedite = Completer<void>();
+      Timer? grace;
+      BtrSample? fallback;
       var failed = 0;
       final tasks = <Future<void>>[];
       for (var i = 0; i < batch.length; i++) {
@@ -255,9 +260,13 @@ class BtrTrack {
         tasks.add(() async {
           try {
             if (index > 0) {
-              await tokens[index].delay(
-                Duration(milliseconds: index == 1 ? 120 : 300),
-              );
+              await Future.any([
+                tokens[index].delay(
+                  Duration(milliseconds: index == 1 ? 120 : 300),
+                ),
+                expedite.future,
+              ]);
+              tokens[index].check();
             }
             final s = await network.sample(
               batch[index],
@@ -268,7 +277,19 @@ class BtrTrack {
               'state': 'healthy',
               'bps': s.bps.round(),
             };
-            if (!winner.isCompleted) winner.complete(s);
+            if (winner.isCompleted) return;
+            if (s.identity.canSegment ||
+                batch.length == 1 ||
+                owner.settings.preferredCdn != null ||
+                !owner.mode.usesThreads) {
+              winner.complete(s);
+            } else {
+              if (!expedite.isCompleted) expedite.complete();
+              if (fallback == null || s.bps > fallback!.bps) fallback = s;
+              grace ??= Timer(const Duration(milliseconds: 120), () {
+                if (!winner.isCompleted) winner.complete(fallback!);
+              });
+            }
           } catch (error) {
             if (error is! BtrCancelled) {
               metrics.failures++;
@@ -297,6 +318,7 @@ class BtrTrack {
       } on BtrFailure {
         // Next bounded group. Never retry a rejected signed address forever.
       } finally {
+        grace?.cancel();
         for (final t in tokens) {
           t.cancel();
         }
@@ -975,7 +997,7 @@ class BtrTrack {
           final ahead = adaptive.remaining(audio: audio);
           if (adaptive.playing && !adaptive.buffering && ahead >= 12) return;
           final now = DateTime.now().millisecondsSinceEpoch;
-          final delay = adaptive.hedgeMs;
+          final delay = adaptive.rescueDelayMs(audio: audio);
           if (now - main.started < delay) return;
           // One immediate successor may be rescued before it becomes the
           // head, only with evidence of a gap, spare capacity and no pushback.
@@ -1271,12 +1293,20 @@ class BtrTransport {
   int _localResponseFailures = 0;
   int? _localFailureGeneration;
   int _headFailures = 0;
+  int? _lastHeadFailure;
   int? _readFailureAt;
   String? _readFailureKind;
   int? get currentReadFailureAt => _readFailureAt;
   void _readFailure(int generation, String kind) {
     if (generation != _seekGeneration) return;
-    if (kind == 'head-attempt' && ++_headFailures < 2) return;
+    if (kind == 'head-attempt') {
+      final now = metrics.now();
+      if (_lastHeadFailure == null || now - _lastHeadFailure! > 5000) {
+        _headFailures = 0;
+      }
+      _lastHeadFailure = now;
+      if (++_headFailures < 2) return;
+    }
     _readFailureAt = metrics.now();
     _readFailureKind = kind;
   }
@@ -1285,6 +1315,7 @@ class BtrTransport {
     _readFailureAt = null;
     _readFailureKind = null;
     _headFailures = 0;
+    _lastHeadFailure = null;
     _localFailureGeneration = null;
   }
 

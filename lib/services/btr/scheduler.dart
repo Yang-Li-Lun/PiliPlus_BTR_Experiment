@@ -188,9 +188,17 @@ class BtrAdaptive {
         : null;
   }
 
+  // Bound storage even when a full buffer bypasses throughput decisions.
+  int get sampleCount => _samples.length;
+  void _expire(int at) {
+    if (_samples.isNotEmpty && at < _samples.last.$1) _samples.clear();
+    if (_samples.isNotEmpty && at - _samples.first.$1 > 5000) {
+      _samples.removeWhere((s) => at - s.$1 > 5000);
+    }
+  }
+
   double get throughput {
-    final at = now();
-    _samples.removeWhere((s) => at - s.$1 > 5000);
+    _expire(now());
     if (_samples.isEmpty) return 0;
     return _samples.fold<int>(0, (sum, s) => sum + s.$2) *
         1000 /
@@ -199,6 +207,7 @@ class BtrAdaptive {
 
   void delivered(int bytes) {
     final at = now();
+    _expire(at);
     if (_samples.isNotEmpty && at - _samples.last.$1 < 250) {
       final last = _samples.removeLast();
       _samples.add((last.$1, last.$2 + bytes));
@@ -297,6 +306,14 @@ class BtrAdaptive {
         ? 384
         : 512;
     return math.min(bulk, cap * 1024);
+  }
+
+  int rescueDelayMs({required bool audio}) {
+    if (!playing || !_knownAhead || now() < _restUntil) return hedgeMs;
+    final left = remaining(audio: audio);
+    if (buffering || left < 3) return math.min(hedgeMs, 250);
+    if (left < 6) return math.min(hedgeMs, 400);
+    return hedgeMs;
   }
 
   int get hedgeMs =>

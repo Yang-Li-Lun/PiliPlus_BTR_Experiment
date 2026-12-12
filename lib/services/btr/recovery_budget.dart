@@ -11,6 +11,7 @@ class BtrRecoveryBudget {
   final int Function() _now;
   final videoProgress = BtrVideoProgress();
   final _attempts = <int>[];
+  final _lookups = <int>[];
   Object? _media;
   bool _spent = false;
   int _renewals = 0;
@@ -31,6 +32,7 @@ class BtrRecoveryBudget {
     _renewals = 0;
     _lastRenewal = null;
     _attempts.clear();
+    _lookups.clear();
   }
 
   void interrupt() {
@@ -43,14 +45,14 @@ class BtrRecoveryBudget {
     _sample = null;
   }
 
-  /// Each outage gets at most three fresh-source lookups. Independent faults
-  /// share the existing rolling limit with same-source native reopens.
+  // Native reloads and URL lookups have separate rolling limits. Never
+  // leave the player paused behind a multi-minute rate-limit timer.
   Duration? get nextRenewalDelay {
     if (_renewals >= 3) return null;
     final now = _now();
-    _attempts.removeWhere((at) => now - at >= _windowMs);
+    _lookups.removeWhere((at) => now - at >= _windowMs);
+    if (_lookups.length >= 3) return null;
     var next = now;
-    if (_attempts.length >= 3) next = _attempts.first + _windowMs;
     if (_lastRenewal case final last?) {
       final backoff = last + (_renewals == 1 ? 3000 : 12000);
       if (backoff > next) next = backoff;
@@ -65,11 +67,13 @@ class BtrRecoveryBudget {
     _spent = true;
     resumeAnchor = target;
     interrupt();
-    if (_attempts.length >= 3) return false;
-    _attempts.add(now);
     if (freshSource) {
+      _lookups.add(now);
       _renewals++;
       _lastRenewal = now;
+    } else {
+      if (_attempts.length >= 3) return false;
+      _attempts.add(now);
     }
     return true;
   }

@@ -104,6 +104,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
   }) async {
     final generation = _btrOpenGeneration;
     if (_taskScope.closed ||
+        !(_btrSourceIsCurrent?.call() ?? true) ||
         !identical(_btrPlayback, session) ||
         _btrFailedGeneration == generation ||
         (!stalled &&
@@ -112,6 +113,35 @@ extension _BtrPlayerIntegration on PlPlayerController {
       return;
     }
     final player = _videoPlayerController;
+    final recovery = session.readRecovery;
+    if (!stalled &&
+        player != null &&
+        _renewBtrSource != null &&
+        _seekIntent.playRequested &&
+        _seekIntent.pendingTarget == null &&
+        !_reopening &&
+        !_processing &&
+        player.state.playing &&
+        !player.state.completed &&
+        !player.state.buffering &&
+        recovery.canDrain(
+          session.metrics.now(),
+          player.state.position,
+          session.metrics.bufferAheadSeconds,
+          playbackSpeed,
+          duration: player.state.duration,
+        )) {
+      if (!recovery.draining) {
+        recovery.draining = true;
+        _retryTimer?.cancel();
+        _retryTimer = null;
+        session.metrics.event('draining-verified-buffer');
+        if (_btrRecovery.nextRenewalDelay == Duration.zero) {
+          _primeBtrSource?.call();
+        }
+      }
+      return;
+    }
     _btrFailedGeneration = generation;
     int? automaticIntent;
     if (_btrSourceIsCurrent?.call() ?? true) {
@@ -232,13 +262,15 @@ extension _BtrPlayerIntegration on PlPlayerController {
       return null;
     }
     if (automatic && session?.transport != null) {
-      if (!_seekIntent.playRequested) return null;
+      if (!_seekIntent.playRequested || session!.readRecovery.draining) {
+        return null;
+      }
       if ((_seekIntent.pendingTarget != null &&
               !(recoverSeek &&
-                  (session!.readRecovery.failed ||
+                  (session.readRecovery.failed ||
                       session.transport!.currentSeekHasLocalFailure))) ||
           (_btrRecovery.spent && frozenFrame == null)) {
-        session!.metrics.event('player-reopen-skipped', {
+        session.metrics.event('player-reopen-skipped', {
           'reason': _btrRecovery.spent ? 'retry-budget' : 'seek-pending',
         });
         return null;
@@ -339,6 +371,9 @@ extension _BtrPlayerIntegration on PlPlayerController {
               session?.readRecovery.reset();
               _btrRecovery.videoProgress.reset();
               await ctr.open(media, play: false);
+              if (recoverSeek && isCurrent()) {
+                _seekIntent.sourceOpened(seekRevision);
+              }
               _sourceSequence.replacingPlayer = false;
               if (!isCurrent() || _taskScope.closed) return;
               if (_seekIntent.playRequested) {
@@ -400,6 +435,16 @@ extension _BtrPlayerIntegration on PlPlayerController {
         _btrFailedGeneration == _btrOpenGeneration) {
       return;
     }
+    if (session.readRecovery.draining) {
+      // User pause and natural EOF must never force a background restart.
+      if (_seekIntent.playRequested &&
+          !_processing &&
+          !_reopening &&
+          (!player.state.completed || session.readRecovery.abnormalCompleted)) {
+        unawaited(_stopTerminalBtr(session));
+      }
+      return;
+    }
     final duration = session.readRecovery.rememberDuration(
       player.state.duration,
     );
@@ -410,6 +455,19 @@ extension _BtrPlayerIntegration on PlPlayerController {
         anchor + const Duration(seconds: 2) < duration;
     final eligible = _seekIntent.playRequested && !_processing && !_reopening;
     final now = session.metrics.now();
+    if (_seekIntent.stalled(now, player.state.position, eligible: eligible)) {
+      final target = _seekIntent.pendingTarget!;
+      session.metrics.event('seek-progress-timeout', {
+        'targetMs': target.inMilliseconds,
+      });
+      session.readRecovery.failed = true;
+      if (_btrRecovery.spent) {
+        unawaited(_stopTerminalBtr(session, stalled: true, resumeAt: target));
+      } else {
+        _reopenPlayer(.seekRead);
+      }
+      return;
+    }
     final stamp = eligible && midFilm ? _visibleVideoStamp(player) : null;
     final frozenFrame = _btrRecovery.videoProgress.observe(
       now: now,
@@ -550,6 +608,9 @@ extension _BtrPlayerIntegration on PlPlayerController {
 
   bool _acceptBtrCompleted(Player player) {
     final session = _btrPlayback;
+    if (session?.readRecovery.failed != true) {
+      _seekIntent.reachedTail(player.state.position, player.state.duration);
+    }
     if (session?.transport == null) return true;
     if (session!.readRecovery.acceptCompleted(
       player.state.position,

@@ -67,6 +67,15 @@ void main() {
     final detailIntegration = File(
       '${root.path}/lib/services/btr/video_detail_integration.dart',
     ).readAsStringSync();
+    final querySource = method(detailSource, 'Future<void> queryVideoUrl(');
+    final ownership = detailSource.substring(
+      detailSource.indexOf('bool _pageActive ='),
+      detailSource.indexOf('List<String> _btrVideoUrls'),
+    );
+    final renewalKey = detailIntegration.substring(
+      detailIntegration.indexOf('Object get _renewalKey'),
+      detailIntegration.indexOf('Future<void> _renewBtrPlayback'),
+    );
     final manualRetry = method(
       detailSource,
       'Future<void> retryBtrFromHere(',
@@ -146,6 +155,7 @@ import 'package:PiliPlus/services/playback_source_sequence.dart';
 import 'package:PiliPlus/services/btr/metrics.dart';
 import 'package:PiliPlus/services/btr/policy.dart';
 import 'package:PiliPlus/services/btr/read_recovery.dart';
+import 'package:PiliPlus/services/btr/source_prefetch.dart';
 import 'package:PiliPlus/services/btr/recovery_budget.dart';
 const kDebugMode = false;
 void debugPrint(String message) {}
@@ -184,6 +194,18 @@ class BackgroundPlayer {
   void play() { plays++; }
 }
 class RetryDetail {
+  final heroTag = 'current';
+  final isFileSource = false;
+  Future<void>? _videoQuery;
+  final queries = <Completer<void>>[];
+  Future<void> initPlayerIfNeeded(bool full) async {}
+  Future<void> _queryVideoUrl(bool fromReset, bool full, int revision) {
+    final call = Completer<void>();
+    queries.add(call);
+    return call.future;
+  }
+  $ownership
+  $querySource
   final cid = Value<int?>(7);
   final plPlayerController = Subject();
   bool isClosed = false;
@@ -191,6 +213,10 @@ class RetryDetail {
   var firstVideo = Rendition(80, 'avc', 7, ['old-video']);
   final currentAudioQa = (code: 3,);
   final currLang = Value('zh');
+  int _queryRevision = 1;
+  final _renewal = BtrSourcePrefetch<Success>();
+  $renewalKey
+  dynamic data;
   String? audioUrl = 'old-audio', videoUrl = 'old-video';
   final response = Completer<Success>();
   final qualities = <int>[];
@@ -303,6 +329,7 @@ class Session {
   Future<void> close() => transport.close();
 }
 class Subject {
+  static ({String tag})? playOwner = (tag: 'current',);
   Subject() { _btrPlayback = Session(_videoPlayerController!); }
   static Subject? _instance;
   $systemPause
@@ -336,6 +363,7 @@ class Subject {
   final btrRetryPosition = Value<Duration?>(null);
   final cid = 7;
   Future<void> Function(Duration, bool Function())? _renewBtrSource;
+  void Function()? _primeBtrSource;
   int? _renewBtrIntent;
   bool _loadingRenewedBtr = false;
   double playbackSpeed = 1;
@@ -914,6 +942,99 @@ Future<void> main() async {
     await Future.wait([d.retryBtrFromHere(target), d.retryBtrFromHere(target)]);
     check(d.opens.length == 1 && d.opens.single == target, 'manual resume skipped or duplicated');
     check(d.videoUrl == 'fresh-video' && d.audioUrl == 'fresh-audio' && d.qualities.single == 80, 'manual recovery reused stale URLs or switched quality');
+  });
+  await scenario('plain taps join, reload supersedes, and hidden pages cannot reacquire the player', () async {
+    final d = RetryDetail();
+    final first = d.queryVideoUrl(), joined = d.queryVideoUrl();
+    check(d.queries.length == 1, 'duplicate initial lookup');
+    final fresh = d.queryVideoUrl(fromReset: true);
+    check(d.queries.length == 2, 'same-cid language reload ignored');
+    d.queries.first.complete();
+    await Future.wait([first, joined]);
+    check(d._videoQuery != null, 'old completion released current request');
+    d.suspendVideoPage();
+    await d.queryVideoUrl(fromReset: true);
+    check(d.queries.length == 2 && d._videoQuery == null, 'hidden lookup stole ownership');
+    d.queries.last.complete();
+    await fresh;
+    check(d.resumeVideoPage() && !d.resumeVideoPage(), 'lost pending resume or repeated it');
+    PlPlayerController.playOwner = (tag: 'another',);
+    await d.queryVideoUrl();
+    check(d.queries.length == 2, 'foreign owner was ignored');
+    PlPlayerController.playOwner = (tag: 'current',);
+  });
+  await scenario('stale renewal cannot replace a new language or selection revision', () async {
+    for (final language in [true, false]) {
+      final d = RetryDetail();
+      final old = d._renewBtrPlayback(const Duration(seconds: 24), () => true);
+      if (language) { d.currLang.value = 'en'; } else { d._queryRevision++; }
+      d.response.complete(Success([Rendition(80,'avc',7,['new-video'])], [Rendition(3,'aac',0,['new-audio'])]));
+      await old;
+      check(d.opens.isEmpty && d.videoUrl == 'old-video', 'stale response overwrote selection');
+    }
+  });
+  await scenario('terminal track uses the verified tail, warms once and resumes at the live position', () async {
+    final d = RetryDetail(), c = d.plPlayerController;
+    final p = c._videoPlayerController!, s = c._btrPlayback!;
+    p.state..playing = true..completed = false..position = const Duration(seconds: 25);
+    s.metrics.bufferAheadSeconds = 12;
+    s.transport.tracks['video'] = TerminalTrack();
+    c._renewBtrSource = d._renewBtrPlayback;
+    var warms = 0;
+    c._primeBtrSource = () {
+      warms++;
+      d._renewal.prime(d._renewalKey, () => d.response.future);
+    };
+    await c._stopTerminalBtr(s);
+    p.state.position = const Duration(seconds: 32);
+    s.now = 7000;
+    c._checkBtrPlayback(s);
+    check(warms == 1 && p.calls.isEmpty && p.state.playing, 'discarded verified packets');
+    d.response.complete(Success([Rendition(80,'avc',7,['new-video'])], [Rendition(3,'aac',0,['new-audio'])]));
+    p.state.position = const Duration(seconds: 35);
+    s.metrics.bufferAheadSeconds = 1;
+    c._checkBtrPlayback(s);
+    await Future<void>.delayed(const Duration(milliseconds: 15));
+    check(d.qualities.isEmpty && d.opens.single!.inSeconds == 35 && d.data.dash.video.first.playUrls.first == 'new-video',
+        'stale manifest, duplicate lookup or rewind');
+  });
+  await scenario('late terminal callback cannot poison a new source generation', () async {
+    final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;
+    s.transport.tracks['video'] = TerminalTrack();
+    c._btrOpenGeneration++;
+    c._btrSourceIsCurrent = () => false;
+    await c._stopTerminalBtr(s);
+    check(c._btrFailedGeneration == -1 && p.calls.isEmpty, 'late callback affected new player');
+  });
+  await scenario('silent post-seek stall restores only the latest target and respects pause', () async {
+    for (final paused in [false, true]) {
+      final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;
+      p.lateEof = false;
+      p.state..playing = true..completed = false..buffering = true;
+      await c.seek(const Duration(seconds: 10));
+      for (int i = 0; i < 6; i++) {
+        s.now = i * 1000; c._checkBtrPlayback(s);
+      }
+      await c.seek(const Duration(seconds: 71));
+      if (paused) await c.pause();
+      for (int i = 6; i <= 14; i++) {
+        s.now = i * 1000; c._checkBtrPlayback(s);
+      }
+      await c._sourceSequence.runCurrent((_) async {});
+      check(!p.calls.contains('open:10') && p.calls.contains('open:71') == !paused, 'lost latest seek or pause');
+    }
+  });
+  await scenario('renewal budget exhaustion exposes retry instead of a hidden long timer', () async {
+    final c = Subject(), s = c._btrPlayback!;
+    c._renewBtrSource = (target,current) async {};
+    for (final at in [0,3000,15000]) {
+      s.now = at;
+      check(c._btrRecovery.trySpend(Duration.zero, freshSource:true), 'unexpected budget');
+    }
+    s.transport.tracks['audio'] = TerminalTrack();
+    await c._stopTerminalBtr(s);
+    check(c._retryTimer == null && c.dataStatus.value == DataStatus.error &&
+      c.btrRetryPosition.value != null, 'manual retry unavailable');
   });
   await scenario('terminal audio refreshes both selected streams once from the current position', () async {
     final d = RetryDetail(); final c = d.plPlayerController; final s = c._btrPlayback!;

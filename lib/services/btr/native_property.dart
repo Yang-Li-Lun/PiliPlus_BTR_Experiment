@@ -1,10 +1,12 @@
-import 'dart:ffi' show Void;
+import 'dart:ffi' show Uint8, Void;
+
+import 'package:ffi/ffi.dart';
 
 import 'package:PiliPlus/services/btr/native_property_string.dart';
 import 'package:jni/jni.dart';
 import 'package:media_kit/media_kit.dart';
 
-/// Read-only signals from the native player and the Android output texture.
+/// Checked mpv property access and Android output texture progress.
 abstract final class BtrNativeProperty {
   static final _output = JClass.forName(
     'com/alexmercerind/media_kit_video/VideoOutput',
@@ -27,6 +29,21 @@ abstract final class BtrNativeProperty {
     } catch (_) {
       return -1;
     }
+  }
+
+  static int setBufferOption(
+    NativePlayer player,
+    String property,
+    String value,
+  ) {
+    player.throwIfDisposed();
+    return using(
+      (arena) => NativePlayer.mpv.mpv_set_property_string(
+        player.ctx,
+        property.toNativeUtf8(allocator: arena).cast<Uint8>(),
+        value.toNativeUtf8(allocator: arena).cast<Uint8>(),
+      ),
+    );
   }
 
   static String read(NativePlayer player, String property) {

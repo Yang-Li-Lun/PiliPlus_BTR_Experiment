@@ -94,7 +94,7 @@ Switcher 的有效行為是先選 ALI-OV、提供 ALI/COS 與合格原始備援�
 | 機制 | Android 實作與差異 |
 |---|---|
 | HTTP Range 並行 | `network.dart` / `transport.dart`；嚴格 206、Content-Range 起訖/總長、Content-Length（若提供）、identity encoding、精確 body 長度。拒絕 redirect，不隨機向任意 host 轉送簽名網址。 |
-| 多 CDN 競速 | 一次至多 3 個候選，0/120/300 ms 啟動，整次至多 9 個；首個合法 64 KiB 結果獲選，取消並回收其他請求。沒有週期性背景探測。 |
+| 多 CDN 競速 | 每組至多 3 個候選，預設間隔為 0/120/300 ms，整次至多 9 個。多線程自動選源時，若首個合法樣本缺少 strong ETag，立即啟動同組其餘候選，最多再等 120 ms 優先選用可分段來源。逾時仍可使用該組合法的單一回應。 |
 | 多 CDN 分段分配 | **安全退回單一實際來源，未啟用跨來源分段拼接。** 附件依總長等條件處理來源，不能滿足本任務更嚴格的內容一致性要求。不同 host 即使長度與 strong ETag 相同也不是證明。 |
 | 內容身分 | 選定的完整 URI、總長與 strong ETag 固定。後續每段與同來源續傳帶 If-Range 並重新驗證。身分變更立即停止，不藉忽略 ETag、相同長度或相同短樣本放行。沒有 strong ETag 時使用單一不分段回應，不保留部分資料做續傳。 |
 | 自適應線程 | Android 8→12→16；依有效交付吞吐量、播放需求、低 buffer、飽和與待辦工作啟動 10 秒試升，無收益退回並冷卻；412/429 同一冷卻期只降一次。未移植瀏覽器最高 64 線程、完整 15/30 秒起播 boost 控制器。 |
@@ -105,7 +105,9 @@ Switcher 的有效行為是先選 ALI-OV、提供 ALI/COS 與合格原始備援�
 | 重試/續傳 | 每塊至多 3 輪、500/1000 ms 延遲、25 秒總上限；單次 15 秒、header 5.5 秒、body idle 4 秒。至少 32 KiB 的已驗證同來源前綴才續傳剩餘 Range。壞 Range、ETag、encoding、overrun 不以重試掩蓋。 |
 | 有序與記憶體 | 每軌至多 4 MiB 有序預留，影片/音訊不混合；另有至多一塊 1 MiB Hedge 及重試前綴/暫存副本，64 KiB 選源樣本與 HTTP/native buffer。因此 4 MiB 是有序視窗上限，不是整個 app 記憶體上限。 |
 | 連線/釋放 | 全域最多 16 個有效 upstream 請求，完整讀完才重用 client；取消時關閉該連線、取消 body reader，再歸還 permit。idle client pool 至多 16，idle 15 秒。回應已送出後出錯直接截斷，不在同一回應重送前綴。 |
-| Seek/生命週期 | Seek 立即取消舊需求，不等上游原本的 buffer-first 等待；新 Range 優先頭塊。換畫質/影片、結束及初始化失敗釋放 session。有限重試耗盡後結束該 track，需使用者重新開啟；不自動無限重連。 |
+| Seek/生命週期 | BTR 拖曳優先處理最新目標，保留原生播放器還在讀取的請求，必要時先停止播放器再釋放連線。等待影片長度最多 2 秒。跳轉指令完成後，若持續要求播放、取樣正常且位置連續 8 秒沒有前進，嘗試從該目標恢復。 |
+| 來源恢復 | 軌道失效時若仍在播放且有足夠緩衝，先繼續消耗已驗證的資料，背景查詢一次替代網址。新來源獨立驗證，依切換時的進度接續。相同影片在 10 分鐘內，播放器自動重開與自動更新來源各最多 3 次，耗盡後保留手動重試。 |
+| 自動緩衝 | 以實際播放時間 30 秒為目標，通常在 22 秒補充。倍速大於 1 或前向容量達 96 MiB 時改為 26 秒。前向容量上限 128 MiB，實際秒數受碼率及速度限制。監控頁依 mpv 回讀結果標示設定狀態。 |
 | Flutter/播放器 | 保留原 UI、media_kit/mpv、codec 選擇、Dolby/FLAC 原有列表、音訊 filter。只增加設定入口、選定 DASH URLs 的擷取及本機傳輸接線。直播、DURL、離線、投屏不加速。 |
 
 代理綁定 `127.0.0.1` 隨機埠，路徑有 192-bit 隨機 capability，限制 Host、無 Origin/查詢參數、GET/HEAD 與最多 4 個在處理的本機請求。Android network security config 僅為 loopback 開啟明文 HTTP；remote 媒體候選必須 HTTPS。選定 DASH 軌的候選均不合格或全部驗證失敗時，終止這次實驗 track，不透過 native fallback 重新引入 MCDN/P2P，也不強制接上失效 CDN。原始模式、不適用的 DURL/手動 URL 路徑，以及本機服務無法建立的情況會明確記錄 native path/fallback。

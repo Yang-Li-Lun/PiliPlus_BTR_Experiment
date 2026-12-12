@@ -45,7 +45,12 @@ class BtrPlayback {
   BtrBufferPlan? _plan;
   Map<String, String>? _initialBuffer;
   Map<String, String>? get nativeBuffer => _initialBuffer;
-  int _planOpen = 0;
+  int _planOpen = -1;
+  bool _bufferVerified = false;
+  int _bufferFailures = 0;
+  int _retryBufferAt = 0;
+  (double, int)? _attemptedPlan;
+  String? _rejectedOption;
   int _forwardMiB = 0;
   double _rate = 1;
   Timer? _meter;
@@ -117,13 +122,12 @@ class BtrPlayback {
         playback.metrics.event('native-audio-fallback');
       }
       if (plan != null) {
-        playback._plan = plan;
-        playback._rate = plan.initialRate;
-        playback._forwardMiB = plan.forwardMiB(plan.initialRate);
-        playback._initialBuffer = plan.options(
-          plan.initialRate,
-          playback._forwardMiB,
-        );
+        final size = plan.forwardMiB(plan.initialRate);
+        playback
+          .._plan = plan
+          .._rate = plan.initialRate
+          .._forwardMiB = size
+          .._initialBuffer = plan.options(plan.initialRate, size);
       }
       return (
         playback,
@@ -150,6 +154,9 @@ class BtrPlayback {
     if (_planOpen != metrics.playerOpenCount) {
       // Reopening a Media restores the loadfile options from the first open.
       _planOpen = metrics.playerOpenCount;
+      _bufferVerified = false;
+      _bufferFailures = _retryBufferAt = 0;
+      _rejectedOption = null;
       _rate = plan.initialRate;
       _forwardMiB = plan.forwardMiB(_rate);
     }
@@ -160,21 +167,33 @@ class BtrPlayback {
       rate,
       measuredBytesPerSecond: video == null ? null : (video + audio) / duration,
     );
-    if (rate == _rate && size == _forwardMiB) return;
-    final previous = plan.options(_rate, _forwardMiB);
-    final next = plan.options(rate, size);
-    try {
-      for (final entry in next.entries) {
-        if (previous[entry.key] != entry.value) {
-          player.setProperty(entry.key, entry.value);
-        }
-      }
+    if (_bufferVerified && rate == _rate && size == _forwardMiB) return;
+    if (_attemptedPlan != (rate, size)) {
+      _attemptedPlan = (rate, size);
+      _bufferFailures = _retryBufferAt = 0;
+    }
+    if (_bufferFailures >= 3 || metrics.now() < _retryBufferAt) return;
+    final failure = BtrBufferPlan.applyChecked(
+      plan.options(rate, size),
+      (key) => BtrNativeProperty.read(player, key),
+      (key, value) => BtrNativeProperty.setBufferOption(player, key, value),
+    );
+    _bufferVerified = failure == null;
+    if (failure == null) {
       _rate = rate;
       _forwardMiB = size;
-    } catch (_) {
-      // The existing packet cache stays usable even if resizing is unavailable.
-      _plan = null;
-      metrics.event('buffer-resize-unavailable');
+      _bufferFailures = 0;
+      _rejectedOption = null;
+    } else {
+      final (key, status) = failure;
+      _bufferFailures++;
+      _retryBufferAt = metrics.now() + 2000;
+      _rejectedOption = key;
+      metrics.event('buffer-resize-unavailable', {
+        'option': key,
+        'attempt': _bufferFailures,
+        'status': ?status,
+      });
     }
   }
 
@@ -360,7 +379,9 @@ class BtrPlayback {
       if (_initialBuffer != null)
         'bufferPlan': {
           'targetWallSeconds': BtrBufferPlan.targetSeconds,
-          'refillWallSeconds': BtrBufferPlan.refillSeconds,
+          'refillWallSeconds': _plan!.refillAt(_rate, _forwardMiB),
+          'verified': _bufferVerified,
+          'rejectedOption': ?_rejectedOption,
           'forwardMiB': _forwardMiB,
           'rate': _rate,
         },

@@ -16,7 +16,52 @@ class PlaybackSeekIntent {
   bool get playRequested => _playRequested;
   int get revision => _intentRevision;
 
+  int? _stationarySince;
+  Duration? _stationaryAt;
+  int _observedSeek = -1;
+  // Measure continuous lack of motion only after a completed native command.
+  // Changing intent, a new seek, and suspended clocks invalidate the sample.
+  int? _sampleAt;
+  bool stalled(int now, Duration position, {required bool eligible}) {
+    final gap = now - (_sampleAt ?? now);
+    _sampleAt = now;
+    if (!eligible || !_playRequested || _target == null || !_commandCompleted) {
+      _stationarySince = null;
+      return false;
+    }
+    if (gap < 0 ||
+        gap > 2500 ||
+        _observedSeek != _seekRevision ||
+        _stationaryAt != position) {
+      _stationarySince = null;
+    }
+    _observedSeek = _seekRevision;
+    _stationaryAt = position;
+    _stationarySince ??= now;
+    return now - _stationarySince! >= 8000;
+  }
+
+  // A seek within the last second can finish before two advancing packets.
+  // Require a genuine end position and a post-command sample near the target.
+  bool reachedTail(Duration position, Duration duration) {
+    final target = _target;
+    if (target == null ||
+        !_commandCompleted ||
+        duration <= Duration.zero ||
+        duration < target ||
+        duration - target > const Duration(seconds: 1) ||
+        position < duration - const Duration(milliseconds: 100) ||
+        _lastPosition == null ||
+        _lastPosition! < target - const Duration(milliseconds: 150)) {
+      return false;
+    }
+    _target = null;
+    _resumePending = false;
+    return true;
+  }
+
   int requestPlaying(bool playing) {
+    _stationarySince = null;
     _playRequested = playing;
     _resumePending = false;
     return ++_intentRevision;
@@ -45,6 +90,7 @@ class PlaybackSeekIntent {
   void sourceOpened(int revision) {
     if (revision != _seekRevision) return;
     _commandCompleted = true;
+    _stationarySince = null;
     _lastPosition = _progressStart = null;
   }
 
@@ -66,8 +112,8 @@ class PlaybackSeekIntent {
     final target = _target;
     if (!_commandCompleted || target == null) return;
     final near = (position - target).inMilliseconds.abs() < 2500;
-    if (!requireProgress) {
-      if (near && previous != null && position > previous) _target = null;
+    if (!requireProgress && near && previous != null && position > previous) {
+      _target = null;
       return;
     }
     // Progress callbacks may be coalesced past the landing window. A single

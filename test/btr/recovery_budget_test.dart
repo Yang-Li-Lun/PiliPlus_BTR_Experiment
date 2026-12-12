@@ -138,15 +138,15 @@ void main() {
     expect(budget.nextRenewalDelay, const Duration(seconds: 3));
     now = 3000;
     expect(budget.trySpend(position, freshSource: true), isTrue);
-    expect(budget.nextRenewalDelay, const Duration(milliseconds: 597000));
-    now = 600000;
+    expect(budget.nextRenewalDelay, const Duration(seconds: 12));
+    now = 15000;
     expect(budget.trySpend(position, freshSource: true), isTrue);
     expect(budget.nextRenewalDelay, isNull);
     now += 600000;
     expect(budget.trySpend(position, freshSource: true), isFalse);
   });
 
-  test('one fresh URL after native reopen shares the rolling limit', () {
+  test('native reloads do not delay the independent URL budget', () {
     expect(budget.trySpend(position), isTrue);
     expect(budget.trySpend(position, freshSource: true), isTrue);
     budget.selectMedia(('cid', 10));
@@ -155,7 +155,7 @@ void main() {
       tick();
     }
     expect(budget.trySpend(position), isTrue);
-    expect(budget.trySpend(position, freshSource: true), isFalse);
+    expect(budget.trySpend(position, freshSource: true), isTrue);
   });
 
   test(

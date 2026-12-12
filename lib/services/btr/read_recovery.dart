@@ -13,6 +13,36 @@ class BtrReadRecovery {
   bool _triedUnpause = false;
   bool get hasPlayed => _lastPlayingPosition != null;
   int revision = 0;
+  bool draining = false;
+  int? _drainAdvance;
+  Duration? _drainPosition;
+
+  // Keep consuming verified packets while a replacement URL is in flight.
+  // A stale buffer estimate must never keep a dead source alive.
+  bool canDrain(
+    int now,
+    Duration position,
+    double? ahead,
+    double speed, {
+    Duration duration = Duration.zero,
+  }) {
+    if (ahead == null ||
+        !ahead.isFinite ||
+        ahead <= 0 ||
+        position <= Duration.zero) {
+      return false;
+    }
+    final remaining = rememberDuration(duration) - position;
+    final cachedToEnd =
+        remaining > Duration.zero &&
+        ahead >= remaining.inMicroseconds / Duration.microsecondsPerSecond;
+    if (!cachedToEnd && ahead <= 1.5 * speed) return false;
+    if (_drainPosition == null || position > _drainPosition!) {
+      _drainPosition = position;
+      _drainAdvance = now;
+    }
+    return now - _drainAdvance! < 2000;
+  }
 
   bool shouldUnpause(int now, {required bool unexpected}) {
     if (!unexpected) {

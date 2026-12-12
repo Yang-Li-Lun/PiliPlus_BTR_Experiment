@@ -25,9 +25,9 @@ pwsh -NoProfile -File .\tool\btr_sync_upstream.ps1 -PlanOnly
 
 | 功能 | 集中維護位置 | 上游更新時核對 |
 | --- | --- | --- |
-| 選源與快速起播 | [影片頁整合](lib/services/btr/video_detail_integration.dart) | 影片頁控制器傳入影音候選和碼率，延後補查畫質時須核對影片與請求版本。更新網址須保留原畫質、編碼和語言。 |
+| 選源與快速起播 | [影片頁整合](lib/services/btr/video_detail_integration.dart) | 影片頁控制器傳入影音候選和碼率，延後補查畫質時須核對影片與請求版本。更新網址須保留原畫質、編碼和語言。[預取結果](lib/services/btr/source_prefetch.dart)只供同一次選取使用，換片、離頁和重新查詢須使舊回應失效。 |
 | Seek、重新開啟及救援 | [播放器整合](lib/services/btr/player_integration.dart) | 播放器控制器保留公開方法、來源切換和事件訂閱。核對兩處拖曳預載、播放意圖及先停止原生播放器再釋放舊請求的順序。 |
-| 倍速緩衝與傳輸 | [BTR 模組](lib/services/btr/) 中的 `buffer_plan.dart`、`playback.dart`、`transport.dart` | 核對碼率、倍速、緩衝設定、單來源 Range 驗證及容量上限。保留 MIT notices，不自動移植其他 BTR 專案。 |
+| 倍速緩衝與傳輸 | [BTR 模組](lib/services/btr/) 中的 `buffer_plan.dart`、`playback.dart`、`transport.dart` | 核對碼率、倍速、mpv 設定寫入及回讀、單來源 Range 驗證及容量上限。保留 MIT notices，不自動移植其他 BTR 專案。 |
 | 音畫同步 | [獨立模組](lib/services/audio_sync/)及[說明](AUDIO_SYNC.md) | 播放器建立與釋放、換片及設定入口。模組不依賴 BTR。 |
 | Android 畫面更新 | [VideoOutput 覆寫](android/media-kit-video/)、[Gradle 接線](android/build.gradle.kts) | 核對 Flutter 畫面通知、影格進度、JNI 與混淆保留規則。三個 media-kit 鎖定提交任一變更即停止，審查相容性後才更新 [檢查腳本](tool/btr_verify_features.ps1) 的對應版本。 |
 

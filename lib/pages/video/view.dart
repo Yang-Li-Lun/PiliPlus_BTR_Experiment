@@ -311,6 +311,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         if (!mounted ||
             !isShowing ||
             tap != _playTap ||
+            videoDetailController.isQuerying ||
             videoDetailController.cid.value != cid ||
             videoDetailController.autoPlay ||
             videoDetailController.videoUrl == null ||
@@ -384,6 +385,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     super.didPushNext();
     _playTap++;
     isShowing = false;
+    videoDetailController.suspendVideoPage();
 
     removeObserverMobile(this);
 
@@ -427,6 +429,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     }
 
     _setPlayCallBack();
+    final reload = videoDetailController.resumeVideoPage();
 
     introController.startTimer();
 
@@ -451,7 +454,12 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     plPlayerController
       ?..addStatusLister(playerListener)
       ..addPositionListener(positionListener);
-    if (videoDetailController.autoPlay) {
+    if (!videoDetailController.isFileSource &&
+        (reload || videoDetailController.videoUrl == null)) {
+      videoDetailController.queryVideoUrl(
+        fromReset: reload && videoDetailController.videoUrl != null,
+      );
+    } else if (videoDetailController.autoPlay) {
       videoDetailController.playerInit(
         autoplay: videoDetailController.playerStatus?.isPlaying ?? false,
       );

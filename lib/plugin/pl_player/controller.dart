@@ -96,6 +96,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   final _btrRecovery = BtrRecoveryBudget();
   final btrRetryPosition = Rxn<Duration>();
   Future<void> Function(Duration, bool Function())? _renewBtrSource;
+  void Function()? _primeBtrSource;
   int? _renewBtrIntent;
   bool _loadingRenewedBtr = false;
 
@@ -756,6 +757,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     // 初始化播放位置
     Duration? seekTo,
     bool manualBtrRetry = false,
+    void Function()? primeBtrSource,
     Future<void> Function(Duration, bool Function())? renewBtrSource,
     // 初始化播放速度
     double speed = 1.0,
@@ -788,6 +790,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     btrRetryPosition.value = null;
     _loadingRenewedBtr = manualBtrRetry;
     _renewBtrSource = renewBtrSource;
+    _primeBtrSource = primeBtrSource;
     return _sourceSequence.run((isCurrent) async {
       if (_taskScope.closed || !isCurrent()) return;
       try {
@@ -1107,7 +1110,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (session != null) {
       session.attach(
         player,
-        onTerminalFailure: () => _stopTerminalBtr(session),
+        onTerminalFailure: () {
+          if (generation == _btrOpenGeneration && isCurrent()) {
+            unawaited(_stopTerminalBtr(session));
+          }
+        },
         onPlaybackSample: () => _checkBtrPlayback(session),
       );
     }
@@ -1411,7 +1418,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     return Future.wait(cancelled ?? []);
   }
 
+  Timer? _durationWait;
+
   void _cancelSubForSeek() {
+    _durationWait?.cancel();
+    _durationWait = null;
     if (_subForSeek != null) {
       _subForSeek!.cancel();
       _subForSeek = null;
@@ -1440,13 +1451,15 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
     _heartDuration = position.inSeconds;
 
-    if (_btrPlayback?.transport == null || duration.value != 0) {
+    if (_btrPlayback?.transport == null ||
+        duration.value != 0 ||
+        btrRetryPosition.value != null) {
       await seek(position, isSeek: isSeek);
     } else {
       final completion = Completer<void>();
       _pendingSeekCompletion = completion;
-      _subForSeek = duration.listen((value) async {
-        if (value <= 0 || !identical(_pendingSeekCompletion, completion)) {
+      Future<void> dispatch() async {
+        if (!identical(_pendingSeekCompletion, completion)) {
           return;
         }
         // Detach before seeking. New requests/source changes cancel pending
@@ -1459,6 +1472,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         } catch (error, stack) {
           completion.completeError(error, stack);
         }
+      }
+
+      // Unknown duration is not a reason to wait forever. The source queue
+      // serializes dispatch after open; a newer request cancels both triggers.
+      _durationWait = Timer(const Duration(seconds: 2), dispatch);
+      _subForSeek = duration.listen((value) {
+        if (value > 0) unawaited(dispatch());
       });
       await completion.future;
     }
@@ -2006,6 +2026,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
     btrRetryPosition.value = null;
     _renewBtrSource = null;
+    _primeBtrSource = null;
     _playerCount = 0;
     _seekIntent.reset();
     _btrOpenGeneration++;

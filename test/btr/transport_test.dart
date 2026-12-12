@@ -264,6 +264,26 @@ void main() {
     });
   }
 
+  test('a weak first probe allows a verified peer to win without mixing', () async {
+    cdn.handler = (request, range, count) async {
+      if (!request.uri.path.contains(BtrSourcePolicy.preferred)) return false;
+      final response = request.response;
+      response.statusCode = 206;
+      response.headers.set('content-range',
+          'bytes ${range.start}-${range.end}/${data.length}');
+      response.contentLength = range.length;
+      response.add(Uint8List(range.length));
+      await response.close();
+      return true;
+    };
+    await start();
+    final bytes = await fetchLocal(urls['video']!, range: 'bytes=0-131071');
+    expect(bytes, orderedEquals(data.sublist(0, 131072)));
+    final selected = transport.tracks['video']!.sample!.identity;
+    expect(selected.canSegment, isTrue);
+    expect(selected.uri.host, isNot(BtrSourcePolicy.preferred));
+  });
+
   for (final tag in <String?>[null, 'W/"weak"']) {
     test('validator $tag uses one response without segmentation', () async {
       cdn.etag = tag;

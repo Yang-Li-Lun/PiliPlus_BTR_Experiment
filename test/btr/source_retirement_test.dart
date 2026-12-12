@@ -13,7 +13,8 @@ void main() {
           '${root.path}/lib/plugin/pl_player/controller.dart',
     ).readAsStringSync();
     final start = source.indexOf('Future<bool> _createVideoController(');
-    final end = source.indexOf('final (session, preparedSource)', start);
+    // Stop at the first statement after retirement and its generation guard.
+    final end = source.indexOf('final buffer = dataSource', start);
     expect(start >= 0 && end > start, isTrue);
     final prefix = source.substring(start, end);
     final fixture =

@@ -51,6 +51,7 @@ import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/services/btr/source_prefetch.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
@@ -140,6 +141,31 @@ class VideoDetailController extends GetxController
   late VideoItem firstVideo;
   String? videoUrl;
   String? audioUrl;
+  final _renewal = BtrSourcePrefetch<LoadingState<PlayUrlModel>>();
+  bool _pageActive = true;
+  bool _reloadOnReturn = false;
+  bool get _ownsPlayer =>
+      _pageActive && !isClosed && PlPlayerController.playOwner?.tag == heroTag;
+
+  void suspendVideoPage() {
+    _pageActive = false;
+    _reloadOnReturn = _videoQuery != null;
+    _invalidateVideoQuery();
+  }
+
+  bool resumeVideoPage() {
+    _pageActive = true;
+    final reload = _reloadOnReturn;
+    _reloadOnReturn = false;
+    return reload;
+  }
+
+  void _invalidateVideoQuery() {
+    _queryRevision++;
+    _videoQuery = null;
+    _renewal.clear();
+  }
+
   List<String> _btrVideoUrls = const [];
   List<String> _btrAudioUrls = const [];
 
@@ -724,7 +750,8 @@ class VideoDetailController extends GetxController
   /// 更新画质、音质
   void updatePlayer() {
     final currentVideoQa = this.currentVideoQa.value;
-    if (currentVideoQa == null) return;
+    if (currentVideoQa == null || !_ownsPlayer) return;
+    _invalidateVideoQuery();
     _autoPlay.value = true;
     playedTime = plPlayerController.videoPlayerController?.state.position;
     plPlayerController
@@ -773,8 +800,13 @@ class VideoDetailController extends GetxController
     bool autoFullScreenFlag = false,
     Duration? retryFrom,
   }) async {
+    if (!_ownsPlayer) return;
+    _renewal.clear();
+    final loadRevision = _queryRevision;
     Duration? seek = retryFrom ?? defaultST ?? playedTime;
     final sourceCid = cid.value;
+    bool currentLoad() =>
+        _ownsPlayer && loadRevision == _queryRevision && cid.value == sourceCid;
     if (retryFrom == null && seek == .zero) seek = null;
     seek ??= getFirstSegment();
     await plPlayerController.setDataSource(
@@ -799,14 +831,21 @@ class VideoDetailController extends GetxController
             ),
       seekTo: seek,
       manualBtrRetry: retryFrom != null,
+      primeBtrSource: isFileSource || data.dash == null
+          ? null
+          : () {
+              if (currentLoad()) {
+                final quality = firstVideo.id;
+                _renewal.prime(_renewalKey, () => _getVideoUrl(quality));
+              }
+            },
       renewBtrSource: isFileSource || data.dash == null
           ? null
           : (target, current) => _renewBtrPlayback(
               target,
               () =>
                   current() &&
-                  !isClosed &&
-                  cid.value == sourceCid &&
+                  currentLoad() &&
                   plPlayerController.cid == sourceCid,
             ),
       duration: data.timeLength == null
@@ -822,6 +861,7 @@ class VideoDetailController extends GetxController
       pgcType: isUgc ? null : pgcType,
       videoType: videoType,
       onInit: () {
+        if (!currentLoad()) return;
         videoState.value = true;
         setSubtitle(vttSubtitlesIndex.value);
       },
@@ -832,8 +872,14 @@ class VideoDetailController extends GetxController
       rotate: _rotate,
     );
 
-    if (isClosed) return;
+    if (!currentLoad()) return;
 
+    if (retryFrom != null && data.dash != null) {
+      final missing = data.missingVideoQualityBelowHighest;
+      if (missing != -1) {
+        unawaited(_supplementVideoQualities(data, missing, loadRevision));
+      }
+    }
     if (plPlayerController.enableBlock) {
       initSkip();
     }
@@ -892,7 +938,11 @@ class VideoDetailController extends GetxController
     if (isFileSource) {
       return initPlayerIfNeeded(autoFullScreenFlag);
     }
-    if (_videoQuery case final pending?) return pending;
+    if (!_ownsPlayer) return;
+    // A reload can carry a new language or CDN even for the same cid.
+    // Plain play taps still join the current lookup.
+    if (!fromReset && _videoQuery != null) return _videoQuery!;
+    _renewal.clear();
     final revision = ++_queryRevision;
     try {
       await (_videoQuery = _queryVideoUrl(
@@ -913,7 +963,7 @@ class VideoDetailController extends GetxController
   ) async {
     final sourceCid = cid.value;
     bool current() =>
-        !isClosed && revision == _queryRevision && cid.value == sourceCid;
+        _ownsPlayer && revision == _queryRevision && cid.value == sourceCid;
     if (plPlayerController.enableSponsorBlock && isBlock && !fromReset) {
       querySponsorBlock(bvid: bvid, cid: cid.value);
     }
@@ -1059,6 +1109,7 @@ class VideoDetailController extends GetxController
         audioUrl = _dashUrl(firstAudio.playUrls, isAudio: true);
         currentAudioQa = AudioQuality.fromCode(firstAudio.id);
       } else {
+        currentAudioQa = null;
         audioUrl = '';
       }
       await initPlayerIfNeeded(autoFullScreenFlag);
@@ -1360,8 +1411,8 @@ class VideoDetailController extends GetxController
   }
 
   void onReset({bool isStein = false}) {
-    _queryRevision++;
-    _videoQuery = null;
+    _invalidateVideoQuery();
+    currentAudioQa = null;
     if (isFileSource) {
       cacheLocalProgress();
     }

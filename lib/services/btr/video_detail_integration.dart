@@ -53,6 +53,9 @@ extension _BtrVideoDetailIntegration on VideoDetailController {
     }
   }
 
+  Object get _renewalKey =>
+      (cid.value, firstVideo, currentAudioQa, currLang.value, _queryRevision);
+
   Future<void> _renewBtrPlayback(
     Duration target,
     bool Function() current,
@@ -62,8 +65,14 @@ extension _BtrVideoDetailIntegration on VideoDetailController {
     final audio = currentAudioQa;
     final needsAudio = audioUrl?.isNotEmpty == true;
     final language = currLang.value;
-    final result = await _getVideoUrl(video.id);
+    final revision = _queryRevision;
+    final key = _renewalKey;
+    final pending = _renewal.take(key);
+    final result = pending == null
+        ? await _getVideoUrl(video.id).timeout(const Duration(seconds: 8))
+        : await pending;
     if (!current() ||
+        revision != _queryRevision ||
         !identical(firstVideo, video) ||
         currentAudioQa != audio ||
         currLang.value != language) {
@@ -84,6 +93,9 @@ extension _BtrVideoDetailIntegration on VideoDetailController {
             )
           : null;
       if (freshVideo == null || (needsAudio && freshAudio == null)) return;
+      // Publish a single coherent menu and selection. Never resurrect a
+      // signed URL from the previous manifest on the next quality change.
+      data = response;
       firstVideo = freshVideo;
       videoUrl = _dashUrl(freshVideo.playUrls);
       if (freshAudio != null) {

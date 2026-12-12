@@ -103,6 +103,15 @@ class _ReadoutState extends State<_Readout> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         line('本次播放', '${session.mode.label} · ${m.state}'),
+        if (data['bufferPlan'] case final Map plan)
+          line(
+            '自動緩衝',
+            plan['verified'] == true
+                ? '${plan['forwardMiB']} MiB，已核對'
+                : plan['rejectedOption'] == null
+                ? '等待播放器回報'
+                : '尚未套用 ${plan['rejectedOption']}',
+          ),
         line('上游並行請求／目前上限', threads),
         line(
           '設定上限／資源上限',
