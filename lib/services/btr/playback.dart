@@ -6,6 +6,7 @@ import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/services/btr/diagnostics.dart';
 import 'package:PiliPlus/services/btr/buffer_ahead.dart';
+import 'package:PiliPlus/services/btr/buffer_plan.dart';
 import 'package:PiliPlus/services/btr/local_write_budget.dart';
 import 'package:PiliPlus/services/btr/metrics.dart';
 import 'package:PiliPlus/services/btr/native_property.dart';
@@ -41,6 +42,12 @@ class BtrPlayback {
   final BtrMetrics metrics;
   final readRecovery = BtrReadRecovery();
   BtrTransport? transport;
+  BtrBufferPlan? _plan;
+  Map<String, String>? _initialBuffer;
+  Map<String, String>? get nativeBuffer => _initialBuffer;
+  int _planOpen = 0;
+  int _forwardMiB = 0;
+  double _rate = 1;
   Timer? _meter;
   final _subscriptions = <StreamSubscription>[];
   late final PlaybackTaskScope _taskScope;
@@ -51,6 +58,8 @@ class BtrPlayback {
     bool live, {
     double? nativeCacheSeconds,
     double nativePlaybackRate = 1,
+    bool audioOnly = false,
+    Map<String, String> failedHosts = const {},
   }) async {
     if (!Platform.isAndroid || live || source is! NetworkSource) {
       return (null, source);
@@ -70,13 +79,24 @@ class BtrPlayback {
       playback.metrics.event('native-path');
       return (playback, source);
     }
+    final plan = playback.settings.autoBuffer
+        ? BtrBufferPlan(
+            audioOnly: audioOnly && (source.audioSource?.isNotEmpty ?? false),
+            videoBitrate: source.videoBitrate,
+            audioBitrate: source.audioBitrate,
+            rate: nativePlaybackRate,
+          )
+        : null;
     final transport = BtrTransport(
       mode: playback.mode,
       metrics: playback.metrics,
       settings: playback.settings,
+      deferredHosts: failedHosts,
       localWriteIdleTimeout: BtrLocalWriteBudget.forNativeCache(
-        cacheSeconds: nativeCacheSeconds,
-        playbackRate: nativePlaybackRate,
+        cacheSeconds: plan == null
+            ? nativeCacheSeconds
+            : BtrBufferPlan.targetSeconds * plan.initialRate,
+        playbackRate: plan?.initialRate ?? nativePlaybackRate,
       ),
       headers: {'User-Agent': BrowserUa.pc, 'Referer': HttpString.baseUrl},
     );
@@ -95,6 +115,15 @@ class BtrPlayback {
       if (source.audioSource?.isNotEmpty == true &&
           !urls.containsKey('audio')) {
         playback.metrics.event('native-audio-fallback');
+      }
+      if (plan != null) {
+        playback._plan = plan;
+        playback._rate = plan.initialRate;
+        playback._forwardMiB = plan.forwardMiB(plan.initialRate);
+        playback._initialBuffer = plan.options(
+          plan.initialRate,
+          playback._forwardMiB,
+        );
       }
       return (
         playback,
@@ -115,6 +144,40 @@ class BtrPlayback {
     }
   }
 
+  void _syncBuffer(Player player, double rate, double duration) {
+    final plan = _plan;
+    if (plan == null || !player.state.playing || duration <= 0) return;
+    if (_planOpen != metrics.playerOpenCount) {
+      // Reopening a Media restores the loadfile options from the first open.
+      _planOpen = metrics.playerOpenCount;
+      _rate = plan.initialRate;
+      _forwardMiB = plan.forwardMiB(_rate);
+    }
+    final tracks = transport!.tracks;
+    final video = plan.audioOnly ? 0 : tracks['video']?.sample?.identity.total;
+    final audio = tracks['audio']?.sample?.identity.total ?? 0;
+    final size = plan.forwardMiB(
+      rate,
+      measuredBytesPerSecond: video == null ? null : (video + audio) / duration,
+    );
+    if (rate == _rate && size == _forwardMiB) return;
+    final previous = plan.options(_rate, _forwardMiB);
+    final next = plan.options(rate, size);
+    try {
+      for (final entry in next.entries) {
+        if (previous[entry.key] != entry.value) {
+          player.setProperty(entry.key, entry.value);
+        }
+      }
+      _rate = rate;
+      _forwardMiB = size;
+    } catch (_) {
+      // The existing packet cache stays usable even if resizing is unavailable.
+      _plan = null;
+      metrics.event('buffer-resize-unavailable');
+    }
+  }
+
   void attach(
     Player player, {
     void Function()? onTerminalFailure,
@@ -132,9 +195,44 @@ class BtrPlayback {
       onTerminalFailure?.call();
     }
 
+    String read(String key) => BtrNativeProperty.read(player, key);
+    Map<String, Object> bufferDetails() {
+      if (_closed || transport == null) return const {};
+      final details = <String, Object>{
+        'positionMs': player.state.position.inMilliseconds,
+        'playbackRate': player.state.rate,
+        'retries': metrics.retries,
+        'hedges': metrics.hedges,
+      };
+      // A brief pause can fall between the periodic samples. Capture the
+      // native reason at the transition without retaining native log text.
+      try {
+        for (final key in ['paused-for-cache', 'core-idle', 'pause']) {
+          final value = read(key);
+          if (value == 'yes' || value == 'no') details[key] = value == 'yes';
+        }
+        final ahead = BtrBufferAhead.read(
+          read,
+          player.state.position.inMicroseconds / 1000000,
+          onTrackDurations: (video, audio) {
+            if (video != null) details['videoSeconds'] = video;
+            if (audio != null) details['audioSeconds'] = audio;
+          },
+        );
+        if (ahead != null) details['aheadSeconds'] = ahead;
+      } catch (_) {
+        // Unavailable observations must not affect playback or event counts.
+      }
+      return details;
+    }
+
     Duration? observedBuffer;
     metrics.playing = player.state.playing;
-    _subscriptions.add(player.stream.buffering.listen(metrics.buffering));
+    _subscriptions.add(
+      player.stream.buffering.listen(
+        (value) => metrics.buffering(value, details: bufferDetails),
+      ),
+    );
     _subscriptions.add(
       player.stream.buffer.listen((value) => observedBuffer = value),
     );
@@ -185,23 +283,30 @@ class BtrPlayback {
         }),
       );
     }
-    String read(String key) => BtrNativeProperty.read(player, key);
     _meter = Timer.periodic(const Duration(milliseconds: 500), (_) {
       reportTerminal();
       if (_closed) return;
       metrics.nativePlayerVolume = player.state.volume;
+      final rate = BtrBufferPlan.validRate(player.state.rate);
+      final duration = player.state.duration.inMicroseconds / 1000000;
       if (transport != null) {
+        _syncBuffer(player, rate, duration);
         metrics.sampleNativeAv(
           read,
           includeVideoPipeline: const bool.fromEnvironment('BTR_DEVICE_TEST'),
         );
       }
       metrics.videoPacketSeconds = null;
+      double? videoAhead, audioAhead;
       metrics.bufferAheadSeconds = transport != null
           ? BtrBufferAhead.read(
               read,
               player.state.position.inMicroseconds / 1000000,
               onVideoPacket: (pts) => metrics.videoPacketSeconds = pts,
+              onTrackDurations: (video, audio) {
+                videoAhead = video;
+                audioAhead = audio;
+              },
             )
           : observedBuffer == null
           ? null
@@ -211,20 +316,24 @@ class BtrPlayback {
         player.state.position,
         metrics.bufferAheadSeconds,
       );
+      transport?.adaptive.durationSeconds = duration;
       transport?.adaptive.demand(
         playing: player.state.playing,
-        buffering: player.state.buffering,
-        ahead: metrics.bufferAheadSeconds ?? 0,
+        buffering:
+            metrics.nativeAvProbe?['paused-for-cache'] as bool? ??
+            player.state.buffering,
+        ahead: metrics.bufferAheadSeconds,
+        videoAhead: videoAhead,
+        audioAhead: audioAhead,
+        rate: rate,
       );
-      transport?.adaptive.durationSeconds =
-          player.state.duration.inMicroseconds / 1000000;
       try {
         final bytes = int.tryParse(
           read('demuxer-cache-state/total-bytes'),
         );
         metrics.nativeQueueBytes = bytes != null && bytes >= 0 ? bytes : null;
-        final rate = int.tryParse(read('cache-speed'));
-        metrics.nativeInputBps = rate != null && rate >= 0 ? rate : null;
+        final input = int.tryParse(read('cache-speed'));
+        metrics.nativeInputBps = input != null && input >= 0 ? input : null;
       } catch (_) {
         metrics.nativeQueueBytes = null;
         metrics.nativeInputBps = null;
@@ -248,6 +357,13 @@ class BtrPlayback {
           ? 'native-cache-end-minus-position'
           : 'main-demuxer-current-cached-range',
       'sessionSettings': {'mode': mode.name, ...settings.options},
+      if (_initialBuffer != null)
+        'bufferPlan': {
+          'targetWallSeconds': BtrBufferPlan.targetSeconds,
+          'refillWallSeconds': BtrBufferPlan.refillSeconds,
+          'forwardMiB': _forwardMiB,
+          'rate': _rate,
+        },
       if (transport case final value?) ...value.snapshot(),
       'events': events,
     };

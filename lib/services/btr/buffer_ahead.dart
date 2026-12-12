@@ -8,19 +8,31 @@ abstract final class BtrBufferAhead {
     String Function(String) property,
     double position, {
     void Function(double?)? onVideoPacket,
+    void Function(double? video, double? audio)? onTrackDurations,
   }) {
     try {
       final state = jsonDecode(property('demuxer-cache-state'));
-      if (state is Map && onVideoPacket != null) {
+      if (state is Map && (onVideoPacket != null || onTrackDurations != null)) {
         final streams = state['ts-per-stream'];
-        final video = streams is List
-            ? streams
-                  .whereType<Map>()
-                  .where((s) => s['type'] == 'video')
-                  .firstOrNull
-            : null;
-        final pts = video?['reader-pts'];
-        onVideoPacket(pts is num && pts.isFinite ? pts.toDouble() : null);
+        double? video, audio, videoPts;
+        if (streams is List) {
+          for (final stream in streams.whereType<Map>()) {
+            final duration = stream['cache-duration'];
+            final seconds =
+                duration is num && duration.isFinite && duration >= 0
+                ? duration.toDouble()
+                : null;
+            if (stream['type'] == 'video') {
+              video = seconds;
+              final pts = stream['reader-pts'];
+              if (pts is num && pts.isFinite) videoPts = pts.toDouble();
+            } else if (stream['type'] == 'audio') {
+              audio = seconds;
+            }
+          }
+        }
+        onVideoPacket?.call(videoPts);
+        onTrackDurations?.call(video, audio);
       }
       if (state is! Map ||
           state['seekable-ranges'] is! List ||

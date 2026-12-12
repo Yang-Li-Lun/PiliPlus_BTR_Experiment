@@ -754,16 +754,21 @@ class BtrTrack {
             !other.token.cancelled,
       );
       // Keep distant speculative data bounded even if the head stalls.
-      while (cursor <= range.end &&
-          queue.length < (older ? 1 : math.max(1, owner.scheduler.limit - 2))) {
+      final depth = math.max(1, owner.scheduler.limit - 2);
+      final count = older ? 1 : (audio ? math.min(4, depth) : depth);
+      final bulk = adaptive.pieceSizeFor(
+        audio: audio,
+        total: sample!.identity.total,
+      );
+      while (cursor <= range.end && queue.length < count) {
         final needsHead = reserved == 0;
         // The first bytes after the head unblock demux/decode. Do not wait
         // for an entire bulk piece before the second flush on a new range.
         final size = needsHead
             ? headBytes
             : cursor == range.start + headBytes && demand.generation > 0
-            ? math.min(128 * 1024, adaptive.pieceSize)
-            : adaptive.pieceSize;
+            ? math.min(128 * 1024, bulk)
+            : bulk;
         final end = math.min(cursor + size - 1, range.end);
         final piece = BtrRange(cursor, end);
         // A lone reader can use the original full window. Every actual new
@@ -796,6 +801,14 @@ class BtrTrack {
                 demanded: demanded.future,
                 demand: demand,
                 isHead: () => offset == head,
+                isNextGap: () =>
+                    demand.stage == 'upstream' &&
+                    !demand.backpressured &&
+                    demand.generation == owner._seekGeneration &&
+                    !_hasNewerGet(demand) &&
+                    queue.length > 1 &&
+                    queue.first.range.start == offset &&
+                    queue.skip(1).any((e) => e.completed?.bytes != null),
                 priority: () =>
                     (audio ? 120 : 80) +
                     (offset == head ? 1000 : 0) +
@@ -866,6 +879,7 @@ class BtrTrack {
     required _Demand demand,
     required Future<void> demanded,
     required bool Function() isHead,
+    required bool Function() isNextGap,
     required int Function() priority,
   }) async {
     final scope = BtrCancel();
@@ -948,35 +962,61 @@ class BtrTrack {
 
         launch(main, mainToken, false);
         hedgeTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
-          if (winner.isCompleted ||
+          if (scope.cancelled ||
+              winner.isCompleted ||
               mainDone ||
               hedgeStarted ||
-              !isHead() ||
               _hedges > 0 ||
               main.started == 0 ||
-              owner.scheduler.active >= owner.scheduler.limit ||
-              (!adaptive.buffering &&
-                  adaptive.playing &&
-                  adaptive.ahead >= 6)) {
+              !owner.scheduler.hasRoomFor(audio: audio)) {
             return;
           }
+          final head = isHead();
+          final ahead = adaptive.remaining(audio: audio);
+          if (adaptive.playing && !adaptive.buffering && ahead >= 12) return;
           final now = DateTime.now().millisecondsSinceEpoch;
           final delay = adaptive.hedgeMs;
           if (now - main.started < delay) return;
+          // One immediate successor may be rescued before it becomes the
+          // head, only with evidence of a gap, spare capacity and no pushback.
+          if (!head &&
+              (!adaptive.canAnticipate ||
+                  ahead >= 10 ||
+                  now - main.progress < 2 * delay ||
+                  owner.scheduler.queued > 0 ||
+                  !isNextGap())) {
+            return;
+          }
           final rate =
               (main.received - main.prefix) *
               1000 /
               math.max(1, now - main.started);
-          final needed = adaptive.requiredBps(sample!.identity.total);
-          if (now - main.progress < delay &&
-              main.received > 0 &&
-              (needed == null || rate >= needed)) {
-            return;
+          if (now - main.progress < delay && main.received > 0) {
+            final fragment = _index?.bytesPerSecondAt(
+              range.start + main.received,
+            );
+            final needed = fragment == null
+                ? adaptive.requiredBps(sample!.identity.total)
+                : fragment * adaptive.rate;
+            if (needed == null || rate >= needed) return;
+            // Slow progress is harmless if it still beats the consumption
+            // deadline. Leave one rescue delay plus a sampling interval.
+            if (adaptive.playing &&
+                !adaptive.buffering &&
+                rate > 0 &&
+                (range.length - main.received) / rate + delay / 1000 + .5 <
+                    ahead) {
+              return;
+            }
           }
           hedgeStarted = true;
           _hedges++;
           metrics.hedges++;
-          metrics.event('hedge', {'track': spec.kind});
+          metrics.event('hedge', {
+            'track': spec.kind,
+            'position': head ? 'head' : 'next-gap',
+            'aheadWallSeconds': ahead,
+          });
           final kept =
               main.validated &&
                   main.received >= 32768 &&
@@ -1168,6 +1208,7 @@ class BtrTransport {
     BtrNetwork? network,
     BtrScheduler? scheduler,
     this.settings = const BtrSettings(),
+    this.deferredHosts = const {},
     this.localWriteIdleTimeout = BtrLocalWriteBudget.base,
   }) : scheduler =
            scheduler ??
@@ -1189,6 +1230,15 @@ class BtrTransport {
   final BtrMode mode;
   final BtrMetrics metrics;
   final BtrSettings settings;
+  final Map<String, String> deferredHosts;
+
+  // Only a fresh, independently validated open may select another host.
+  // A parked local writer, a late frame or a user pause is not a CDN failure.
+  Map<String, String> get failedHosts => {
+    for (final t in tracks.values)
+      if (t.terminal || t._recoverableFailures > 0)
+        if (t.sample case final sample?) t.spec.kind: sample.identity.uri.host,
+  };
   final Duration localWriteIdleTimeout;
   final BtrScheduler scheduler;
   late final BtrNetwork network;
@@ -1280,6 +1330,23 @@ class BtrTransport {
         mode,
         preferredHost: settings.preferredCdn,
       );
+      final failed = deferredHosts[spec.kind];
+      if (failed != null && settings.preferredCdn == null) {
+        // Reorder only the candidates already reachable by discovery. Keep
+        // the previous host available as a fallback if its peers fail.
+        final pool = urls.take(9).toList();
+        final deferred = pool.where((url) => url.host == failed).toList();
+        if (deferred.isNotEmpty && deferred.length < pool.length) {
+          urls.setAll(0, [
+            ...pool.where((url) => url.host != failed),
+            ...deferred,
+          ]);
+          metrics.event('source-deferred', {
+            'track': spec.kind,
+            'host': failed,
+          });
+        }
+      }
       // A selected DASH representation with no admissible source fails closed.
       // Never reintroduce excluded MCDN/P2P through a silent native fallback.
       tracks[spec.kind] = BtrTrack(spec, urls, this);
@@ -1488,6 +1555,10 @@ class BtrTransport {
     if (_closed) return;
     _preview?.cancel();
     _preview = Timer(const Duration(milliseconds: 140), () {
+      if (adaptive.playing &&
+          (adaptive.buffering || (adaptive.ahead > 0 && adaptive.ahead < 5))) {
+        return;
+      }
       if (scheduler.active < scheduler.limit - 1) _anticipate(target);
     });
   }
@@ -1540,6 +1611,9 @@ class BtrTransport {
         : settings.manualThreads,
     'resourceConcurrencyLimit': BtrScheduler.resourceLimit,
     'autoConcurrency': settings.autoConcurrency,
+    'videoAheadWallSeconds': adaptive.videoAhead,
+    'audioAheadWallSeconds': adaptive.audioAhead,
+    'playbackRate': adaptive.rate,
     'preferredCdn': settings.preferredCdn,
     'tracks': tracks.values
         .map(

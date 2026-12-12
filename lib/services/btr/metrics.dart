@@ -68,6 +68,7 @@ class BtrMetrics {
   int? _seekTarget;
   int? _previousPosition;
   bool? _buffering;
+  int? _bufferingSince;
   int? nativeQueueBytes;
   int? nativeInputBps;
   Map<String, Object?>? nativeAvProbe;
@@ -311,12 +312,22 @@ class BtrMetrics {
     });
   }
 
-  void buffering(bool value) {
+  void buffering(bool value, {Map<String, Object> Function()? details}) {
     if (_buffering != value) {
+      final since = _bufferingSince;
+      _bufferingSince = value ? now() : null;
       event('buffering-transition', {
         'buffering': value,
         'seekPending': _seekAt != null,
         'startupComplete': startupMs != null,
+        if (!value && since != null) 'durationMs': now() - since,
+        if (startupMs != null && _seekAt == null && transportMeasured) ...{
+          if (bufferAheadSeconds case final seconds?)
+            'priorAheadSeconds': seconds,
+          for (final entry in _deliveryRates.entries)
+            '${entry.key}DeliveredBps5s': entry.value.rate(now()),
+          ...?details?.call(),
+        },
       });
     }
     if (value && _buffering != true && startupMs != null && _seekAt == null) {

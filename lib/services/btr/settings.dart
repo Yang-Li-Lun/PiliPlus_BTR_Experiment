@@ -4,6 +4,7 @@ import 'package:PiliPlus/services/btr/policy.dart';
 class BtrSettings {
   const BtrSettings({
     this.mode = BtrMode.combined,
+    this.autoBuffer = true,
     this.autoConcurrency = true,
     this.manualThreads = 8,
     this.preferredCdn,
@@ -15,6 +16,7 @@ class BtrSettings {
 
   static const threadChoices = [4, 8, 16, 32, 64, 128];
   final BtrMode mode;
+  final bool autoBuffer;
   final bool autoConcurrency;
   final int manualThreads;
   final String? preferredCdn;
@@ -26,6 +28,7 @@ class BtrSettings {
         map[key] is bool ? map[key] as bool : fallback;
     return BtrSettings(
       mode: BtrMode.parse(mode), // Includes both retired experimental values.
+      autoBuffer: flag('autoBuffer', true),
       autoConcurrency: flag('autoConcurrency', true),
       manualThreads:
           map['manualThreads'] is int &&
@@ -43,6 +46,7 @@ class BtrSettings {
   }
 
   Map<String, Object?> get options => {
+    'autoBuffer': autoBuffer,
     'autoConcurrency': autoConcurrency,
     'manualThreads': manualThreads,
     'preferredCdn': preferredCdn,
@@ -54,6 +58,7 @@ class BtrSettings {
 
   BtrSettings copyWith({
     BtrMode? mode,
+    bool? autoBuffer,
     bool? autoConcurrency,
     int? manualThreads,
     String? preferredCdn,
@@ -63,6 +68,7 @@ class BtrSettings {
     bool? showErrors,
     bool? showTransfers,
   }) => BtrSettings.decode((mode ?? this.mode).name, {
+    'autoBuffer': autoBuffer ?? this.autoBuffer,
     'autoConcurrency': autoConcurrency ?? this.autoConcurrency,
     'manualThreads': manualThreads ?? this.manualThreads,
     'preferredCdn': clearCdn ? null : preferredCdn ?? this.preferredCdn,

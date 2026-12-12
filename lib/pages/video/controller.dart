@@ -835,6 +835,10 @@ class VideoDetailController extends GetxController
           : NetworkSource(
               videoSource: videoUrl!,
               audioSource: audioUrl,
+              videoBitrate: data.dash == null ? null : firstVideo.bandWidth,
+              audioBitrate: data.dash?.audio
+                  ?.firstWhereOrNull((item) => item.id == currentAudioQa?.code)
+                  ?.bandWidth,
               videoCandidates: data.dash == null ? const [] : _btrVideoUrls,
               audioCandidates: data.dash == null || (audioUrl?.isEmpty ?? true)
                   ? const []

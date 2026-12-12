@@ -14,6 +14,8 @@ class BtrSeekIndex {
 
   final ByteData _data;
   final int _entries, _count, _scale, _earliest, _firstByte;
+  int _segment = 0;
+  late int _segmentStart = _firstByte;
 
   static BtrSeekIndex? parse(Uint8List sample, int total) {
     final data = ByteData.sublistView(sample);
@@ -60,6 +62,27 @@ class BtrSeekIndex {
         earliest,
         end + offset,
       );
+    }
+    return null;
+  }
+
+  // Estimate the rate of the fragment actually being requested. Walking
+  // from the last match keeps sequential reads cheap. No range is derived
+  // from this estimate, and seeks can freely move the cursor backwards.
+  double? bytesPerSecondAt(int offset) {
+    if (offset < _firstByte) return null;
+    if (offset < _segmentStart) {
+      _segment = 0;
+      _segmentStart = _firstByte;
+    }
+    while (_segment < _count) {
+      final p = _entries + _segment * 12;
+      final size = _data.getUint32(p);
+      if (offset < _segmentStart + size) {
+        return size / _data.getUint32(p + 4) * _scale;
+      }
+      _segmentStart += size;
+      _segment++;
     }
     return null;
   }

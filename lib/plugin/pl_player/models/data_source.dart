@@ -14,11 +14,15 @@ sealed class DataSource {
 class NetworkSource extends DataSource {
   final List<String> videoCandidates;
   final List<String> audioCandidates;
+  final int? videoBitrate;
+  final int? audioBitrate;
   NetworkSource({
     required super.videoSource,
     required super.audioSource,
     this.videoCandidates = const [],
     this.audioCandidates = const [],
+    this.videoBitrate,
+    this.audioBitrate,
   });
 }
 

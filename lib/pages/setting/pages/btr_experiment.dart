@@ -97,7 +97,7 @@ class _BtrExperimentPageState extends State<BtrExperimentPage> {
       padding: const EdgeInsets.all(16),
       children: [
         const Text(
-          '模式、線程與 CDN 設定於重新開啟影片或切換畫質時生效；監控顯示設定即時生效。適用於 Android DASH 隨選影片。',
+          '適用於 Android DASH 隨選影片。播放設定在重新開啟影片或切換畫質後生效，監控顯示設定即時生效。',
         ),
         for (final mode in BtrMode.values)
           ListTile(
@@ -116,6 +116,16 @@ class _BtrExperimentPageState extends State<BtrExperimentPage> {
             onTap: () => _save(settings.copyWith(mode: mode)),
           ),
         const Divider(),
+        SwitchListTile(
+          title: const Text('自動調整點播緩衝'),
+          subtitle: const Text(
+            'BTR 依碼率與倍速預讀約 30 秒，可能增加流量與記憶體用量。關閉後沿用音視頻設定。',
+          ),
+          value: settings.autoBuffer,
+          onChanged: _saving
+              ? null
+              : (value) => _save(settings.copyWith(autoBuffer: value)),
+        ),
         const Text('多線程設定'),
         SwitchListTile(
           title: const Text('自動調整線程'),

@@ -103,6 +103,12 @@ class BtrScheduler {
   final _queue = <_Waiter>[];
   int get queued => _queue.length;
 
+  bool hasRoomFor({required bool audio}) =>
+      active < _limit &&
+      (audio
+          ? audioActive < math.max(2, _limit ~/ 4)
+          : videoActive < _limit - 1);
+
   Future<void Function()> acquire(
     BtrCancel token, {
     required bool audio,
@@ -124,11 +130,7 @@ class BtrScheduler {
       return rank == 0 ? a.order.compareTo(b.order) : rank;
     });
     while (active < _limit && _queue.isNotEmpty) {
-      final i = _queue.indexWhere(
-        (w) => w.audio
-            ? audioActive < math.max(2, _limit ~/ 4)
-            : videoActive < _limit - 1,
-      );
+      final i = _queue.indexWhere((w) => hasRoomFor(audio: w.audio));
       if (i < 0) return;
       final w = _queue.removeAt(i);
       w.unlink?.call();
@@ -166,7 +168,15 @@ class BtrAdaptive {
   double _baseline = 0;
   double connectionBps = 0;
   double pieceMs = 0;
+  // Scheduling deadlines are always wall time, even at non-unit playback rates.
   double ahead = 0;
+  double rate = 1;
+  double? videoAhead, audioAhead;
+  double remaining({required bool audio}) =>
+      (audio ? audioAhead : videoAhead) ?? ahead;
+  bool _knownAhead = false;
+  bool get canAnticipate =>
+      playing && !buffering && _knownAhead && now() >= _restUntil;
   bool playing = false;
   bool buffering = false;
   double? durationSeconds;
@@ -174,7 +184,7 @@ class BtrAdaptive {
   double? requiredBps(int total) {
     final seconds = durationSeconds;
     return seconds != null && seconds.isFinite && seconds > 0 && total > 0
-        ? total / seconds
+        ? total / seconds * rate
         : null;
   }
 
@@ -196,7 +206,7 @@ class BtrAdaptive {
       _samples.add((at, bytes));
     }
     if (_trialFrom != null && at - _trialAt >= 10000) {
-      if (scheduler.queued > 0 && throughput <= _baseline) {
+      if ((scheduler.queued > 0 || ahead < 12) && throughput <= _baseline) {
         scheduler.limit = _trialFrom!;
         _restUntil = at + 90000;
       }
@@ -207,17 +217,36 @@ class BtrAdaptive {
   void demand({
     required bool playing,
     required bool buffering,
-    required double ahead,
+    required double? ahead,
+    double? videoAhead,
+    double? audioAhead,
+    double rate = 1,
   }) {
+    this.rate = rate.isFinite && rate > 0 ? rate : 1;
+    this.videoAhead = videoAhead == null ? null : videoAhead / this.rate;
+    this.audioAhead = audioAhead == null ? null : audioAhead / this.rate;
+    final previous = this.ahead;
     this.playing = playing;
     this.buffering = buffering;
-    this.ahead = ahead;
+    _knownAhead = ahead != null || videoAhead != null || audioAhead != null;
+    final available =
+        ahead ??
+        (videoAhead != null && audioAhead != null
+            ? math.min(videoAhead, audioAhead)
+            : videoAhead ?? audioAhead ?? 0.0);
+    this.ahead = available / this.rate;
+    final shrinking =
+        _knownAhead && this.ahead < previous - .2 && this.ahead < 12;
+    final busy =
+        scheduler.active >= scheduler.limit - 1 && scheduler.queued > 0;
+    // A small ordered window can saturate all useful slots without leaving
+    // a queued request. Allow a bounded trial before playback runs dry.
+    final constrained = shrinking && scheduler.active >= scheduler.limit - 2;
     final at = now();
     if (!automatic ||
         !playing ||
-        ahead >= 6 ||
-        scheduler.active < scheduler.limit - 1 ||
-        scheduler.queued == 0 ||
+        (this.ahead >= 6 && !shrinking) ||
+        (!busy && !constrained) ||
         at < _restUntil ||
         at - _changed < 2500 ||
         _trialFrom != null ||
@@ -250,6 +279,26 @@ class BtrAdaptive {
 
   int get pieceSize =>
       (connectionBps * .6 ~/ 65536 * 65536).clamp(65536, 1024 * 1024);
+
+  int pieceSizeFor({required bool audio, required int total}) {
+    final bulk = pieceSize;
+    if (audio) {
+      // A large audio write can cover tens of seconds and block the socket.
+      final bytes = (requiredBps(total) ?? 32768) * 3;
+      final blocks = (bytes / 65536).ceil().clamp(1, 4);
+      return math.min(bulk, blocks * 65536);
+    }
+    if (!playing && !buffering) return bulk;
+    final seconds = remaining(audio: false);
+    if (!buffering && seconds >= 12) return bulk;
+    final cap = buffering || seconds < 4 || scheduler.limit >= 16
+        ? 256
+        : scheduler.limit >= 12
+        ? 384
+        : 512;
+    return math.min(bulk, cap * 1024);
+  }
+
   int get hedgeMs =>
       pieceMs == 0 ? 900 : (pieceMs * 1.5).round().clamp(250, 900);
 }

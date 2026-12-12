@@ -1020,7 +1020,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     return player;
   }, disposePlaybackPlayer);
 
-  late final buffer = Pref.initBuffer(_playbackSpeed.value);
   late final liveBuffer = Pref.initLiveBuffer();
 
   // 配置播放器
@@ -1043,13 +1042,18 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (_taskScope.closed || !isCurrent() || generation != _btrOpenGeneration) {
       return false;
     }
+    final buffer = dataSource is NetworkSource && !isLive
+        ? Pref.initBuffer(playbackSpeed)
+        : const <String, String>{};
     final (session, preparedSource) = await BtrPlayback.prepare(
       dataSource,
       isLive,
-      nativeCacheSeconds: dataSource is NetworkSource && !isLive
-          ? double.tryParse(buffer['cache-secs'] ?? '')
-          : null,
+      nativeCacheSeconds: double.tryParse(buffer['cache-secs'] ?? ''),
       nativePlaybackRate: playbackSpeed,
+      audioOnly: onlyPlayAudio.value,
+      failedHosts: _loadingRenewedBtr
+          ? previousBtr?.transport?.failedHosts ?? const {}
+          : const {},
     );
     if (!isCurrent() || generation != _btrOpenGeneration || _playerCount == 0) {
       await session?.close();
@@ -1100,7 +1104,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       else if (isLive)
         ...liveBuffer
       else
-        ...buffer,
+        ...(session?.nativeBuffer ?? buffer),
       'video-rotate': ?rotate?.toString(),
     };
 
