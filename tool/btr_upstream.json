@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "upstreamUrl": "https://github.com/bggRGjQaUbCoE/PiliPlus.git",
   "upstreamRemote": "upstream",
   "upstreamBranch": "main",
@@ -9,7 +9,9 @@
   "initialFeatures": "f583de9e24871984470895bc71598773d28baab0",
   "stableBaseline": "790e357f661b935b5eb064d9affa54279b0c51a9",
   "deviceAcceptance": "User accepted current stable use on 2026-11-06; installation and device APK hash match reported for POCO F8 Ultra. Long playback, full performance and native resources remain UNVERIFIED/UNRESOLVED; see BTR_STABLE_ACCEPTANCE_20261106.md.",
-  "bootstrapSource": "refs/tags/btr-user-trial-20261027-55fd75e41",
+  "developmentSource": "refs/heads/codex/btr-development",
+  "requiredDevelopment": "cb8b13683b2fe4ac21722887b004ada620a1c6bd",
+  "acceptedBaseline": "184c1fe8ea5649593d0dcedda1b420e101bcc2b4",
   "acceptedSource": "refs/heads/codex/btr-accepted",
   "requiredFeatures": "55fd75e41ae518c0330a11ea646ddf8b8b2bcae2",
   "btrMaintenance": "Local Android implementation; no Bilibili-thread-ripper upstream synchronization",

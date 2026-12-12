@@ -1,6 +1,7 @@
 #Requires -Version 7.0
+param([string]$RepositoryRoot = (Split-Path $PSScriptRoot -Parent))
 $ErrorActionPreference = 'Stop'
-$repo = Split-Path $PSScriptRoot -Parent
+$repo = (Resolve-Path -LiteralPath $RepositoryRoot).Path
 # Upstream merge tripwires only. Semantic, widget and native/device validation
 # remain separate; string presence is not proof that the feature works.
 $checks = @{

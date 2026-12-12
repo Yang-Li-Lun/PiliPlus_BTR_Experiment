@@ -28,11 +28,29 @@ if ($LASTEXITCODE) { throw 'Cannot create local bare fixture' }
 if ($LASTEXITCODE) { throw 'Cannot create owner fixture' }
 G $owner @('switch', '-c', 'codex/fixture-tools') | Out-Null
 G $owner @('branch', 'codex/btr-maintenance', $base) | Out-Null
-$config = @{schemaVersion=2;upstreamUrl=$remote;upstreamRemote='upstream';upstreamBranch='main';upstreamMirror='codex/upstream-piliplus';bootstrapSource='refs/tags/trial';acceptedSource='refs/heads/codex/btr-accepted';stableBranch='codex/btr-stable';requiredFeatures=$base}
+$config = @{
+    schemaVersion=3; upstreamUrl=$remote; upstreamRemote='upstream'; upstreamBranch='main'
+    upstreamMirror='codex/upstream-piliplus'; developmentSource='refs/heads/codex/btr-development'
+    acceptedSource='refs/heads/codex/btr-accepted'; stableBranch='codex/btr-stable'
+    requiredFeatures=$base; requiredDevelopment=$base; acceptedBaseline=$base; stableBaseline=$base
+}
 $config | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $owner 'tool/btr_upstream.json')
+@'
+param($RepositoryRoot, $BtrRef, $UpstreamRef)
+if (!(Test-Path (Join-Path $RepositoryRoot 'tool/fixture.txt'))) { throw 'Missing custom hook' }
+Write-Output 'Fixture hook present'
+'@ | Set-Content -LiteralPath (Join-Path $owner 'tool/btr_verify_features.ps1')
 Commit $owner 'BTR tooling'
-G $owner @('branch', 'codex/btr-stable') | Out-Null
 $source = @(G $owner @('rev-parse', 'HEAD'))[0]
+G $owner @('branch', 'codex/btr-development') | Out-Null
+$script = Join-Path $PSScriptRoot 'btr_sync_upstream.ps1'
+$plan = & $script -RepositoryRoot $owner -PlanOnly
+Assert ($plan.sourceCommit -eq $source -and $plan.acceptedCommit -eq $base -and $plan.stableCommit -eq $base) 'branch-only clone uses development with historical baselines'
+Assert (!(Test-Path (Join-Path $owner 'evidence'))) 'plan does not create sync artifacts'
+$oldSource = $false
+try { & $script -RepositoryRoot $owner -SourceRef $base -PlanOnly } catch { $oldSource=$_.Exception.Message -like 'Source must include*' }
+Assert $oldSource 'older source cannot drop development features'
+G $owner @('branch', 'codex/btr-stable') | Out-Null
 G $owner @('tag','trial',$source) | Out-Null
 G $producer @('remote', 'add', 'upstream', $remote) | Out-Null
 'upstream change' | Set-Content -LiteralPath (Join-Path $producer 'shared.txt')
@@ -41,13 +59,12 @@ G $producer @('push', 'upstream', 'main') | Out-Null
 'dirty tracked owner work' | Set-Content -LiteralPath (Join-Path $owner 'shared.txt')
 'untracked owner work' | Set-Content -LiteralPath (Join-Path $owner 'personal.txt')
 $statusBefore = @(G $owner @('status', '--porcelain=v1')) -join "`n"
-$script = Join-Path $PSScriptRoot 'btr_sync_upstream.ps1'
 & $script -RepositoryRoot $owner -RunId 'clean'
 $r = Get-Content -LiteralPath (Join-Path $owner 'evidence/upstream-sync/clean/sync.json') -Raw | ConvertFrom-Json
 Assert ($r.state -eq 'MERGED') 'automatic non-conflicting merge'
 Assert ((@(G $owner @('status', '--porcelain=v1')) -join "`n") -ceq $statusBefore) 'dirty tracked and untracked owner files unchanged'
 Assert (@(G $owner @('rev-parse', 'codex/btr-stable'))[0] -eq $source) 'stable ref unchanged'
-Assert ($r.sourceCommit -eq $source) 'default uses accepted trial rather than older maintenance branch'
+Assert ($r.sourceCommit -eq $source -and $r.featureCheck -eq 'PASS') 'development source and feature checks applied'
 Assert (@(G $owner @('rev-parse', 'codex/btr-maintenance'))[0] -eq $base) 'older maintenance ref unchanged'
 & $script -RepositoryRoot $owner -RunId 'unaccepted-default'
 $unaccepted = Get-Content -LiteralPath (Join-Path $owner 'evidence/upstream-sync/unaccepted-default/sync.json') -Raw | ConvertFrom-Json
@@ -56,6 +73,15 @@ Assert ($unaccepted.sourceCommit -eq $source) 'an unaccepted candidate never bec
 $repeat = Get-Content -LiteralPath (Join-Path $owner 'evidence/upstream-sync/repeat/sync.json') -Raw | ConvertFrom-Json
 Assert ($repeat.state -eq 'ALREADY_INTEGRATED') 'repeated sync from candidate does not replay BTR changes'
 Assert ($repeat.candidateCommit -eq $r.candidateCommit) 'no extra merge when upstream already integrated'
+G $r.worktree @('rm','tool/fixture.txt') | Out-Null
+G $r.worktree @('commit','-m','simulate missing custom hook') | Out-Null
+$rejected = $false
+try { & $script -RepositoryRoot $owner -SourceRef $r.candidateBranch -RunId 'missing-hook' } catch { $rejected=$_.Exception.Message -eq 'Missing custom hook' }
+$failed = Get-Content -LiteralPath (Join-Path $owner 'evidence/upstream-sync/missing-hook/sync.json') -Raw | ConvertFrom-Json
+Assert ($rejected -and $failed.state -eq 'FAILED' -and $failed.featureCheck -eq 'FAILED') 'missing custom hook blocks a clean integration'
+G $r.worktree @('restore', "--source=$source", '--staged', '--worktree', '--', 'tool/fixture.txt') | Out-Null
+G $r.worktree @('commit','-m','restore custom hook') | Out-Null
+$r.candidateCommit = @(G $r.worktree @('rev-parse','HEAD'))[0]
 $collision = $false
 try { & $script -RepositoryRoot $owner -RunId 'repeat' } catch { $collision=$true }
 Assert $collision 'existing run evidence and branch cannot be overwritten'
@@ -73,6 +99,10 @@ try { & $script -RepositoryRoot $r.worktree -AcceptCandidate HEAD -RunId 'missin
 Assert $acceptanceMissing 'acceptance requires explicit decision note'
 & $script -RepositoryRoot $r.worktree -AcceptCandidate HEAD -AcceptanceNote 'Fixture user accepted candidate as maintenance source only' -RunId 'accept'
 Assert (@(G $owner @('rev-parse','codex/btr-accepted'))[0] -eq $r.candidateCommit) 'accepted maintenance source advances separately'
+$behind = $false
+try { & $script -RepositoryRoot $owner -PlanOnly } catch { $behind=$_.Exception.Message -like 'Source must include*' }
+Assert $behind 'explicit acceptance never silently moves development'
+G $owner @('update-ref','refs/heads/codex/btr-development',$r.candidateCommit,$source) | Out-Null
 & $script -RepositoryRoot $r.worktree -RunId 'accepted-next'
 $next = Get-Content -LiteralPath (Join-Path $r.worktree 'evidence/upstream-sync/accepted-next/sync.json') -Raw | ConvertFrom-Json
 Assert ($next.sourceCommit -eq $r.candidateCommit) 'next default sync inherits accepted candidate'
