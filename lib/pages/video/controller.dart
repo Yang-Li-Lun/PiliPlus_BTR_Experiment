@@ -78,6 +78,8 @@ import 'package:hive_ce/hive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart' hide Subtitle;
 
+part '../../services/btr/video_detail_integration.dart';
+
 typedef SubtitleData = ({bool isData, String id});
 
 class VideoDetailController extends GetxController
@@ -140,15 +142,6 @@ class VideoDetailController extends GetxController
   String? audioUrl;
   List<String> _btrVideoUrls = const [];
   List<String> _btrAudioUrls = const [];
-
-  String _dashUrl(Iterable<String> urls, {bool isAudio = false}) {
-    if (isAudio) {
-      _btrAudioUrls = urls.toList(growable: false);
-    } else {
-      _btrVideoUrls = urls.toList(growable: false);
-    }
-    return VideoUtils.getCdnUrl(urls, isAudio: isAudio);
-  }
 
   Duration? defaultST;
   Duration? playedTime;
@@ -775,46 +768,6 @@ class VideoDetailController extends GetxController
     await plPlayerController.play();
   }
 
-  Future<void> _renewBtrPlayback(
-    Duration target,
-    bool Function() current,
-  ) async {
-    if (!current()) return;
-    final video = firstVideo;
-    final audio = currentAudioQa;
-    final needsAudio = audioUrl?.isNotEmpty == true;
-    final language = currLang.value;
-    final result = await _getVideoUrl(video.id);
-    if (!current() ||
-        !identical(firstVideo, video) ||
-        currentAudioQa != audio ||
-        currLang.value != language) {
-      return;
-    }
-    if (result case Success(:final response)) {
-      final dash = response.dash;
-      final freshVideo = dash?.video?.firstWhereOrNull(
-        (v) =>
-            v.id == video.id &&
-            v.codecs == video.codecs &&
-            v.codecid == video.codecid &&
-            v.playUrls.isNotEmpty,
-      );
-      final freshAudio = needsAudio
-          ? dash?.audio?.firstWhereOrNull(
-              (a) => a.id == audio?.code && a.playUrls.isNotEmpty,
-            )
-          : null;
-      if (freshVideo == null || (needsAudio && freshAudio == null)) return;
-      firstVideo = freshVideo;
-      videoUrl = _dashUrl(freshVideo.playUrls);
-      if (freshAudio != null) {
-        audioUrl = _dashUrl(freshAudio.playUrls, isAudio: true);
-      }
-      await playerInit(autoplay: true, retryFrom: target);
-    }
-  }
-
   Future<void> playerInit({
     bool? autoplay,
     bool autoFullScreenFlag = false,
@@ -926,47 +879,6 @@ class VideoDetailController extends GetxController
       language: currLang.value,
       voiceBalance: plPlayerController.enableAudioNormalization,
     );
-  }
-
-  bool _canDeferQualities(PlayUrlModel source) {
-    final video = source.dash?.video;
-    final preferred = plPlayerController.cacheVideoQa;
-    if (video == null || video.isEmpty || preferred == null) return false;
-    final quality = min(preferred, video.first.id);
-    final format = source.supportFormats?.firstWhereOrNull(
-      (item) => item.quality == quality,
-    );
-    final codecs = format?.codecs;
-    if (codecs == null || codecs.isEmpty) return false;
-    final codec = VideoUtils.selectCodec(codecs, preferCodecs);
-    return video.any(
-      (item) =>
-          item.id == quality &&
-          item.playUrls.isNotEmpty &&
-          item.codecs != null &&
-          codec.codes.any(item.codecs!.startsWith),
-    );
-  }
-
-  Future<void> _supplementVideoQualities(
-    PlayUrlModel source,
-    int quality,
-    int revision,
-  ) async {
-    try {
-      final result = await _getVideoUrl(quality);
-      if (isClosed || revision != _queryRevision || !identical(data, source)) {
-        return;
-      }
-      if (result case Success(:final response)) {
-        source.dash?.video?.merge(response.dash?.video);
-      }
-    } catch (error) {
-      // An optional menu refresh must not interrupt an already valid source.
-      if (kDebugMode) {
-        debugPrint('Supplemental quality lookup failed: ${error.runtimeType}');
-      }
-    }
   }
 
   Volume? volume;

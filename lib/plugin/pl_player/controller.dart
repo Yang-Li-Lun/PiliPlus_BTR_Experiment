@@ -98,14 +98,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Future<void> Function(Duration, bool Function())? _renewBtrSource;
   int? _renewBtrIntent;
   bool _loadingRenewedBtr = false;
-  bool get _btrPausedDuringPlayback {
-    final state = _videoPlayerController?.state;
-    // mpv also reports core-idle (media-kit buffering) on a native pause.
-    return _btrPlayback?.readRecovery.hasPlayed == true &&
-        state != null &&
-        !state.playing &&
-        !state.completed;
-  }
 
   bool get btrRecoveryPending =>
       _seekIntent.playRequested &&
@@ -986,22 +978,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       if (_taskScope.closed) return player;
       _videoController = videoController;
       if (const bool.fromEnvironment('BTR_DEVICE_TEST')) {
-        final probe = BtrSurfaceProbe();
-        // Appended after the Android controller's surface load/unload hooks.
-        player.onLoadHooks.add(() {
-          if (_taskScope.closed) return;
-          _btrPlayback?.metrics.event(
-            'native-surface-load',
-            probe.loaded((key) => BtrNativeProperty.read(player, key)),
-          );
-        });
-        player.onUnloadHooks.add(() {
-          if (_taskScope.closed) return;
-          _btrPlayback?.metrics.event(
-            'native-surface-unload',
-            probe.unloaded((key) => BtrNativeProperty.read(player, key)),
-          );
-        });
+        _attachBtrSurfaceProbe(player);
       }
     } catch (_) {
       await disposePlaybackPlayer(player);
@@ -1447,139 +1424,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
-  Future<void> seek(Duration position, {bool isSeek = false}) async {
-    if (_loadingRenewedBtr && btrRetryPosition.value == null) {
-      // The previous native player may still own the surface while the new
-      // source is queued. Deliver only the latest seek after the handoff.
-      final revision = _seekIntent.beginSource(position);
-      await _sourceSequence.runCurrent((_) async {});
-      if (_taskScope.closed || revision != _seekIntent.seekRevision) return;
-    }
-    _btrRecovery.interrupt();
-    if (_btrRecovery.spent) _btrRecovery.resumeAnchor = position;
-    _cancelSubForSeek();
-    _retryTimer?.cancel();
-    _retryTimer = null;
-    if (btrRetryPosition.value != null && !_taskScope.closed) {
-      // A failed transport cannot seek. Apply the latest target to its
-      // replacement, including when the previous URL lookup is still pending.
-      final playing = _seekIntent.playRequested;
-      _seekIntent.requestPlaying(playing);
-      btrRetryPosition.value = position;
-      if (playing) unawaited(_retryFailedBtrSource());
-      return;
-    }
-    final player = _videoPlayerController;
-    if (player == null || _taskScope.closed) return;
-    final generation = _btrOpenGeneration;
-    final session = _btrPlayback;
-    final completed = player.state.completed;
-    try {
-      final current = await _seekIntent.seek(
-        completed: completed,
-        // keep-open can pause during the command, after the captured EOF flag.
-        // Original mode retains its existing seek/resume behavior.
-        needsResume: session?.transport == null
-            ? null
-            : () => !player.state.playing || player.state.completed,
-        target: position,
-        serialize: (operation) =>
-            _sourceSequence.runCurrent((_) => operation()),
-        isCurrentSource: () =>
-            !_taskScope.closed &&
-            generation == _btrOpenGeneration &&
-            identical(player, _videoPlayerController),
-        perform: (isCurrent) async {
-          if (isSeek &&
-              session?.transport == null &&
-              player.state.playing &&
-              !completed) {
-            // Keep the original playing seek's buffer synchronization, but a
-            // fully buffered/paused EOF source need not emit another event.
-            await player.stream.buffer
-                .timeout(
-                  const Duration(milliseconds: 250),
-                  onTimeout: (sink) => sink.add(player.state.buffer),
-                )
-                .first;
-          }
-          if (!isCurrent() ||
-              _taskScope.closed ||
-              generation != _btrOpenGeneration ||
-              !identical(player, _videoPlayerController)) {
-            return;
-          }
-          danmakuController?.clear();
-          session?.seek(position);
-          final transport = session?.transport;
-          if (!isLive &&
-              transport != null &&
-              transport.seekRequiresPlayerRetirement &&
-              player.current.isNotEmpty) {
-            final media = player.current.last;
-            _reopening = true;
-            session!.metrics.playerOpening(
-              'seek-capacity',
-              position.inMilliseconds,
-            );
-            try {
-              // The native stop establishes that old GETs have no consumers.
-              // A seek generation or blocked write alone cannot establish it.
-              await player.stop();
-              await transport.retirePlayerRequests();
-              if (_taskScope.closed ||
-                  generation != _btrOpenGeneration ||
-                  _btrFailedGeneration == generation ||
-                  !identical(session, _btrPlayback) ||
-                  !identical(player, _videoPlayerController)) {
-                return;
-              }
-              session.readRecovery.reset();
-              await player.open(
-                media.copyWith(start: _seekIntent.pendingTarget ?? position),
-                play: false,
-              );
-              session.metrics.event('player-open-ended', {
-                'outcome': 'command-complete',
-              });
-            } finally {
-              _reopening = false;
-            }
-          } else {
-            await player.seek(position);
-          }
-          session?.metrics.seekCommand(
-            'command-complete',
-            position.inMilliseconds,
-          );
-        },
-        resume: () async {
-          if (player.state.duration > Duration.zero &&
-              position >= player.state.duration) {
-            return;
-          }
-          // NativePlayer.play replays from zero if a late eof-reached event
-          // reasserted completed after seek's command reply. Resume the chosen
-          // position without entering that replay branch or issuing loadfile.
-          await _resumeAfterSeek(player);
-          if (_seekIntent.playRequested && !_taskScope.closed) {
-            audioSessionHandler?.setActive(true);
-          }
-        },
-      );
-      if (current &&
-          generation == _btrOpenGeneration &&
-          identical(player, _videoPlayerController)) {
-        if (playerStatus.isCompleted && !player.state.completed) {
-          playerStatus = player.state.playing ? .playing : .paused;
-          _updatePlaybackState(position: position);
-        }
-        _updateIOSPip(position);
-      }
-    } catch (e) {
-      session?.metrics.seekCommand('failed', position.inMilliseconds);
-      if (kDebugMode) debugPrint('seek failed: $e');
-    }
+  Future<void> seek(Duration position, {bool isSeek = false}) {
+    return _seekWithIntent(position, isSeek: isSeek);
   }
 
   /// 跳转至指定位置

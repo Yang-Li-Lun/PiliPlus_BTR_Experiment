@@ -61,12 +61,20 @@ void main() {
       File('${root.path}/lib/plugin/pl_player/view/view.dart').readAsStringSync(),
       'void didChangeAppLifecycleState(',
     );
-    final detailSource = File('${root.path}/lib/pages/video/controller.dart').readAsStringSync();
+    final detailSource = File(
+      '${root.path}/lib/pages/video/controller.dart',
+    ).readAsStringSync();
+    final detailIntegration = File(
+      '${root.path}/lib/services/btr/video_detail_integration.dart',
+    ).readAsStringSync();
     final manualRetry = method(
       detailSource,
       'Future<void> retryBtrFromHere(',
     );
-    final renewSource = method(detailSource, 'Future<void> _renewBtrPlayback(');
+    final renewSource = method(
+      detailIntegration,
+      'Future<void> _renewBtrPlayback(',
+    );
     final historyStart = source.indexOf(
       "session?.metrics.playerOpening('source'",
     );
@@ -95,6 +103,7 @@ void main() {
       ),
     );
     final handlers = [
+      'Future<void> _seekWithIntent(',
       'bool _handleBtrNativeError(',
       'bool _acceptBtrCompleted(',
       'Future<void> _recoverBtrSeekEof(',
