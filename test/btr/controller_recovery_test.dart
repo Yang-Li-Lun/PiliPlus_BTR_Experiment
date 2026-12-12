@@ -274,7 +274,7 @@ class Transport implements BtrTransport {
   bool seekRequiresPlayerRetirement = false;
   int? currentReadFailureAt;
   final tracks = <String, BtrTrack>{};
-  void seek() { currentSeekHasLocalFailure = false; }
+  void seek([Duration? target]) { currentSeekHasLocalFailure = false; }
   Completer<void>? retiring;
   Future<void> retirePlayerRequests() async { player.calls.add('retire'); await retiring?.future; seekRequiresPlayerRetirement = false; }
   Future<void> close() async { player.calls.add('transport-close'); }
@@ -290,7 +290,7 @@ class Session {
   int now = 0;
   late final metrics = BtrMetrics(BtrMode.combined, clock: () => now);
   final readRecovery = BtrReadRecovery();
-  void seek(Duration p) { readRecovery.reset(); metrics.seek(p.inMilliseconds); transport.seek(); }
+  void seek(Duration p) { readRecovery.reset(); metrics.seek(p.inMilliseconds); transport.seek(p); }
   Future<void> close() => transport.close();
 }
 class Subject {

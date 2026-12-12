@@ -13,6 +13,7 @@ import 'package:PiliPlus/services/btr/policy.dart';
 import 'package:PiliPlus/services/btr/proxy_capacity.dart';
 import 'package:PiliPlus/services/btr/proxy_diagnostics.dart';
 import 'package:PiliPlus/services/btr/scheduler.dart';
+import 'package:PiliPlus/services/btr/seek_index.dart';
 import 'package:PiliPlus/services/btr/settings.dart';
 
 class _PieceResult {
@@ -83,6 +84,14 @@ String _failureCode(Object error) => switch (error) {
   _ => 'internal-error',
 };
 
+class _SeekHead {
+  _SeekHead(this.range);
+  final BtrRange range;
+  final cancel = BtrCancel();
+  late final Future<Uint8List?> result;
+  bool claimed = false;
+}
+
 class BtrTrack {
   BtrTrack(this.spec, this.candidates, this.owner);
   final BtrTrackSpec spec;
@@ -102,6 +111,9 @@ class BtrTrack {
   int _reservedBytes = 0;
   Completer<void>? _capacityChanged;
   BtrSample? sample;
+  BtrSeekIndex? _index;
+  _SeekHead? _head;
+  bool _disableHints = false;
   Future<void>? _initializing;
   bool terminal = false;
   bool _terminalRecorded = false;
@@ -120,6 +132,108 @@ class BtrTrack {
   final health = <String, Map<String, Object>>{};
 
   Future<void> initialize() => _initializing ??= _discover();
+
+  // Warm only the tracks this open will consume. The eventual GET joins the
+  // same future and observes any discovery error through the usual path.
+  Future<void> _prime(Duration? start) async {
+    try {
+      await initialize();
+      // An in-flight GET for the init box does not supersede a history target.
+      if (start != null && owner._seekGeneration == 0) {
+        _anticipate(start);
+      }
+    } on BtrCancelled {
+      return;
+    } on BtrFailure {
+      return;
+    }
+  }
+
+  void _dropHead() {
+    _head?.cancel.cancel();
+    _head = null;
+  }
+
+  void _anticipate(Duration target) {
+    if (_disableHints || lifetime.cancelled || terminal) return;
+    final start = _index?.byteAt(target);
+    if (start == null || start < sample!.bytes.length) {
+      _dropHead();
+      return;
+    }
+    if (_head?.range.start == start) return;
+    _dropHead();
+    final end = math.min(start + 65535, sample!.identity.total - 1);
+    final head = _head = _SeekHead(BtrRange(start, end));
+    head.result = _readHead(head);
+    final job = head.result.then<void>((_) {});
+    _jobs.add(job);
+    unawaited(job.whenComplete(() => _jobs.remove(job)));
+  }
+
+  // A hint gets one bounded, low priority read. It cannot change the playback
+  // position, spend a recovery attempt or cancel a native response.
+  Future<Uint8List?> _readHead(_SeekHead head) async {
+    final timer = Timer(const Duration(milliseconds: 900), head.cancel.cancel);
+    final attempt = _Attempt(Uint8List(head.range.length), 0);
+    try {
+      await _attempt(
+        head.range,
+        attempt,
+        head.cancel,
+        () => head.claimed ? 1200 : 40,
+        null,
+        () => false,
+      );
+      head.cancel.check();
+      return attempt.data;
+    } catch (error) {
+      if (error is! BtrCancelled) {
+        if (!_recoverable(error) ||
+            error is BtrFailure && error.status == 429) {
+          _disableHints = true;
+        }
+        metrics.event('seek-hint-failed', {
+          'track': spec.kind,
+          'reason': _failureCode(error),
+        });
+      }
+      if (identical(_head, head)) _head = null;
+      return null;
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  Future<Uint8List?> _claimHead(BtrRange range, BtrCancel token) async {
+    final head = _head;
+    if (head == null ||
+        head.range.start != range.start ||
+        range.end > head.range.end) {
+      return null;
+    }
+    _head = null;
+    head.claimed = true;
+    final unlink = token.listen(head.cancel.cancel);
+    // A lagging prediction must not hold up a real read indefinitely.
+    final timer = Timer(
+      Duration(milliseconds: adaptive.hedgeMs),
+      head.cancel.cancel,
+    );
+    try {
+      final bytes = await head.result;
+      token.check();
+      if (bytes == null) return null;
+      metrics.event('seek-hint-hit', {
+        'track': spec.kind,
+        'bytes': range.length,
+      });
+      return Uint8List.sublistView(bytes, 0, range.length);
+    } finally {
+      timer.cancel();
+      unlink();
+    }
+  }
 
   Future<void> _discover() async {
     selectionState = 'selecting';
@@ -190,6 +304,9 @@ class BtrTrack {
         unlink();
       }
       if (sample != null) {
+        if (sample!.identity.canSegment && owner.mode.usesThreads) {
+          _index = BtrSeekIndex.parse(sample!.bytes, sample!.identity.total);
+        }
         selectionState = 'selected';
         metrics.event('source-locked', {
           'track': spec.kind,
@@ -640,7 +757,13 @@ class BtrTrack {
       while (cursor <= range.end &&
           queue.length < (older ? 1 : math.max(1, owner.scheduler.limit - 2))) {
         final needsHead = reserved == 0;
-        final size = needsHead ? headBytes : adaptive.pieceSize;
+        // The first bytes after the head unblock demux/decode. Do not wait
+        // for an entire bulk piece before the second flush on a new range.
+        final size = needsHead
+            ? headBytes
+            : cursor == range.start + headBytes && demand.generation > 0
+            ? math.min(128 * 1024, adaptive.pieceSize)
+            : adaptive.pieceSize;
         final end = math.min(cursor + size - 1, range.end);
         final piece = BtrRange(cursor, end);
         // A lone reader can use the original full window. Every actual new
@@ -661,6 +784,10 @@ class BtrTrack {
                 Uint8List.sublistView(s.bytes, offset, end + 1),
                 null,
               );
+            }
+            if (needsHead && _head != null) {
+              final cached = await _claimHead(piece, pieceToken);
+              if (cached != null) return _PieceResult(cached, null);
             }
             return _PieceResult(
               await _piece(
@@ -903,7 +1030,7 @@ class BtrTrack {
     _Attempt attempt,
     BtrCancel token,
     int Function() priority,
-    _Demand demand,
+    _Demand? demand,
     bool Function() isHead,
   ) async {
     final id = sample!.identity;
@@ -973,15 +1100,17 @@ class BtrTrack {
       }
       scope.check();
       complete = true;
-      adaptive.sample(
-        attempt.received - before,
-        DateTime.now().millisecondsSinceEpoch - attempt.started,
-      );
+      if (demand != null) {
+        adaptive.sample(
+          attempt.received - before,
+          DateTime.now().millisecondsSinceEpoch - attempt.started,
+        );
+      }
     } catch (error) {
       final failure = error is BtrCancelled && !token.cancelled
           ? const BtrFailure('attempt-deadline')
           : error;
-      if (!token.cancelled) {
+      if (!token.cancelled && demand != null) {
         if (_recoverable(failure) && isHead()) {
           owner._readFailure(demand.generation, 'head-attempt');
         }
@@ -1003,10 +1132,11 @@ class BtrTrack {
           if (error is BtrFailure && error.status != null)
             'status': error.status!,
         });
-        if (error is BtrFailure &&
-            (error.status == 412 || error.status == 429)) {
-          adaptive.pushback();
-        }
+      }
+      if (!token.cancelled &&
+          error is BtrFailure &&
+          (error.status == 412 || error.status == 429)) {
+        adaptive.pushback();
       }
       throw failure;
     } finally {
@@ -1019,6 +1149,7 @@ class BtrTrack {
 
   Future<void> close() async {
     lifetime.cancel();
+    _dropHead();
     await Future.wait(_jobs.toList());
     try {
       await _initializing;
@@ -1317,11 +1448,58 @@ class BtrTransport {
     }
   }
 
-  void seek() {
+  bool _audioOnly = false;
+  Timer? _preview;
+  (int, int)? _cachedMs;
+
+  // Cache coverage is a hint only. Even a seek inside the sampled range may
+  // need one track from the network, so native GETs always remain authoritative.
+  void updateCacheHint(Duration position, double? ahead) {
+    final start = position.inMilliseconds;
+    _cachedMs = ahead != null && ahead > 0 && ahead < 1e12
+        ? (start, start + (ahead * 1000).floor())
+        : null;
+  }
+
+  void prime({bool audioOnly = false, Duration? start}) {
+    if (_closed) return;
+    _audioOnly = audioOnly && tracks.containsKey('audio');
+    for (final track in tracks.values) {
+      if (!_audioOnly || track.audio) unawaited(track._prime(start));
+    }
+  }
+
+  void _anticipate(Duration target) {
+    if (_closed) return;
+    if (_cachedMs case (final start, final end)) {
+      if (target.inMilliseconds >= start && target.inMilliseconds < end) {
+        for (final track in tracks.values) {
+          track._dropHead();
+        }
+        return;
+      }
+    }
+    for (final track in tracks.values) {
+      if (!_audioOnly || track.audio) track._anticipate(target);
+    }
+  }
+
+  void preview(Duration target) {
+    if (_closed) return;
+    _preview?.cancel();
+    _preview = Timer(const Duration(milliseconds: 140), () {
+      if (scheduler.active < scheduler.limit - 1) _anticipate(target);
+    });
+  }
+
+  void seek([Duration? target]) {
     // mpv may satisfy a seek from its demux cache without opening another GET.
     // Notification alone must never truncate the currently consumed streams.
     _seekGeneration++;
     _resetReadFailure();
+    _preview?.cancel();
+    if (target != null) _anticipate(target);
+    _cachedMs = null;
   }
 
   Map<String, Object?> snapshot() => {
@@ -1414,6 +1592,7 @@ class BtrTransport {
   }
 
   Future<void> _closeResources() async {
+    _preview?.cancel();
     for (final admission in _admissions.toList()) {
       admission.cancel();
     }

@@ -1058,6 +1058,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _btrPlayback = session;
     _btrSourceIsCurrent = isCurrent;
     dataSource = preparedSource;
+    // Share discovery with the native GETs while the player and surface load.
+    session?.transport?.prime(
+      audioOnly:
+          onlyPlayAudio.value && (dataSource.audioSource?.isNotEmpty ?? false),
+      start: seekTo,
+    );
     isBuffering.value = false;
     _heartDuration = 0;
     danmakuController?.clear();
@@ -1730,6 +1736,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   void onSeekStart(int seekFrom) {
     seekPosition.value = seekFrom;
     isSeeking.value = true;
+  }
+
+  void previewSeek(int seconds) {
+    if (isSeeking.value && !_taskScope.closed) {
+      _btrPlayback?.transport?.preview(Duration(seconds: seconds));
+    }
   }
 
   void onSeekEnd() {

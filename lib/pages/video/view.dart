@@ -194,6 +194,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         ctr.showDanmaku = true;
       }
     } else if (state == .paused) {
+      _playTap++;
       introController.cancelTimer();
       ctr.showDanmaku = false;
     }
@@ -296,20 +297,26 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     plPlayerController!.play();
   }
 
+  int _playTap = 0;
+
   /// 未开启自动播放时触发播放
-  Future<void>? handlePlay() {
+  Future<void> handlePlay() async {
     if (!videoDetailController.isFileSource) {
-      if (videoDetailController.isQuerying) {
-        if (kDebugMode) debugPrint('handlePlay: querying');
-        return null;
-      }
-      if (videoDetailController.videoUrl == null ||
+      if (videoDetailController.isQuerying ||
+          videoDetailController.videoUrl == null ||
           videoDetailController.audioUrl == null) {
-        if (kDebugMode) {
-          debugPrint('handlePlay: videoUrl/audioUrl not initialized');
+        final tap = ++_playTap;
+        final cid = videoDetailController.cid.value;
+        await videoDetailController.queryVideoUrl();
+        if (!mounted ||
+            !isShowing ||
+            tap != _playTap ||
+            videoDetailController.cid.value != cid ||
+            videoDetailController.autoPlay ||
+            videoDetailController.videoUrl == null ||
+            videoDetailController.audioUrl == null) {
+          return;
         }
-        videoDetailController.queryVideoUrl();
-        return null;
       }
     }
     final plPlayerController = this.plPlayerController =
@@ -318,7 +325,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     plPlayerController
       ..addStatusLister(playerListener)
       ..addPositionListener(positionListener);
-    if (plPlayerController.preInitPlayer) {
+    if (plPlayerController.preInitPlayer &&
+        videoDetailController.videoState.value &&
+        plPlayerController.cid == videoDetailController.cid.value) {
       if (plPlayerController.autoEnterFullScreen) {
         plPlayerController.triggerFullScreen();
       }
@@ -373,6 +382,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   // 离开当前页面时
   void didPushNext() {
     super.didPushNext();
+    _playTap++;
     isShowing = false;
 
     removeObserverMobile(this);
@@ -724,22 +734,6 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
           bottom: -1,
           child: GestureDetector(
             onTap: () {
-              if (!videoDetailController.isFileSource) {
-                if (videoDetailController.isQuerying) {
-                  if (kDebugMode) {
-                    debugPrint('handlePlay: querying');
-                  }
-                  return;
-                }
-                if (videoDetailController.videoUrl == null ||
-                    videoDetailController.audioUrl == null) {
-                  if (kDebugMode) {
-                    debugPrint('handlePlay: videoUrl/audioUrl not initialized');
-                  }
-                  videoDetailController.queryVideoUrl();
-                  return;
-                }
-              }
               if (plPlayerController == null ||
                   videoDetailController.playedTime == null) {
                 handlePlay();

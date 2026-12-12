@@ -894,7 +894,9 @@ class VideoDetailController extends GetxController
     defaultST = null;
   }
 
-  bool isQuerying = false;
+  Future<void>? _videoQuery;
+  int _queryRevision = 0;
+  bool get isQuerying => _videoQuery != null;
 
   final languages = Rxn<List<LanguageItem>>();
   final currLang = Rxn<String>();
@@ -922,12 +924,44 @@ class VideoDetailController extends GetxController
     );
   }
 
-  Future<void> _supplementVideoQualities() async {
-    final quality = data.missingVideoQualityBelowHighest;
-    if (quality == -1) return;
-    final result = await _getVideoUrl(quality);
-    if (result case Success(:final response)) {
-      data.dash!.video!.merge(response.dash?.video);
+  bool _canDeferQualities(PlayUrlModel source) {
+    final video = source.dash?.video;
+    final preferred = plPlayerController.cacheVideoQa;
+    if (video == null || video.isEmpty || preferred == null) return false;
+    final quality = min(preferred, video.first.id);
+    final format = source.supportFormats?.firstWhereOrNull(
+      (item) => item.quality == quality,
+    );
+    final codecs = format?.codecs;
+    if (codecs == null || codecs.isEmpty) return false;
+    final codec = VideoUtils.selectCodec(codecs, preferCodecs);
+    return video.any(
+      (item) =>
+          item.id == quality &&
+          item.playUrls.isNotEmpty &&
+          item.codecs != null &&
+          codec.codes.any(item.codecs!.startsWith),
+    );
+  }
+
+  Future<void> _supplementVideoQualities(
+    PlayUrlModel source,
+    int quality,
+    int revision,
+  ) async {
+    try {
+      final result = await _getVideoUrl(quality);
+      if (isClosed || revision != _queryRevision || !identical(data, source)) {
+        return;
+      }
+      if (result case Success(:final response)) {
+        source.dash?.video?.merge(response.dash?.video);
+      }
+    } catch (error) {
+      // An optional menu refresh must not interrupt an already valid source.
+      if (kDebugMode) {
+        debugPrint('Supplemental quality lookup failed: ${error.runtimeType}');
+      }
     }
   }
 
@@ -942,24 +976,39 @@ class VideoDetailController extends GetxController
     if (isFileSource) {
       return initPlayerIfNeeded(autoFullScreenFlag);
     }
-    if (isQuerying) {
-      return;
-    }
-    isQuerying = true;
+    if (_videoQuery case final pending?) return pending;
+    final revision = ++_queryRevision;
     try {
-      await _queryVideoUrl(fromReset, autoFullScreenFlag);
+      await (_videoQuery = _queryVideoUrl(
+        fromReset,
+        autoFullScreenFlag,
+        revision,
+      ));
     } finally {
-      isQuerying = false;
+      if (revision == _queryRevision) _videoQuery = null;
     }
   }
 
   @pragma('vm:prefer-inline')
-  Future<void> _queryVideoUrl(bool fromReset, bool autoFullScreenFlag) async {
+  Future<void> _queryVideoUrl(
+    bool fromReset,
+    bool autoFullScreenFlag,
+    int revision,
+  ) async {
+    final sourceCid = cid.value;
+    bool current() =>
+        !isClosed && revision == _queryRevision && cid.value == sourceCid;
     if (plPlayerController.enableSponsorBlock && isBlock && !fromReset) {
       querySponsorBlock(bvid: bvid, cid: cid.value);
     }
-    if (PlatformUtils.isMobile || Platform.isLinux) {
-      final isWiFi = await ConnectivityUtils.isWiFi;
+    final connectivity = PlatformUtils.isMobile || Platform.isLinux
+        ? ConnectivityUtils.isWiFi
+        : null;
+    final result = await _getVideoUrl(VideoQuality.hdrVivid.code);
+    if (!current()) return;
+    if (connectivity != null) {
+      final isWiFi = await connectivity;
+      if (!current()) return;
       if (plPlayerController.cacheVideoQa == null) {
         plPlayerController
           ..cacheVideoQa = isWiFi
@@ -972,11 +1021,16 @@ class VideoDetailController extends GetxController
       preferCodecs = isWiFi ? Pref.preferCodecs : Pref.preferCodecsCellular;
     }
 
-    final result = await _getVideoUrl(VideoQuality.hdrVivid.code);
-
     if (result case Success(:final response)) {
       data = response;
-      if (data.dash != null) await _supplementVideoQualities();
+      final missing = data.dash == null
+          ? -1
+          : data.missingVideoQualityBelowHighest;
+      final defer = missing != -1 && _canDeferQualities(response);
+      if (missing != -1 && !defer) {
+        await _supplementVideoQualities(response, missing, revision);
+        if (!current()) return;
+      }
 
       languages.value = data.language?.items;
       currLang.value = data.curLanguage;
@@ -1092,6 +1146,9 @@ class VideoDetailController extends GetxController
         audioUrl = '';
       }
       await initPlayerIfNeeded(autoFullScreenFlag);
+      if (defer && current()) {
+        unawaited(_supplementVideoQualities(response, missing, revision));
+      }
     } else {
       _autoPlay.value = false;
       videoState.value = false;
@@ -1387,6 +1444,8 @@ class VideoDetailController extends GetxController
   }
 
   void onReset({bool isStein = false}) {
+    _queryRevision++;
+    _videoQuery = null;
     if (isFileSource) {
       cacheLocalProgress();
     }

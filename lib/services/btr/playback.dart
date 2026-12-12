@@ -207,6 +207,10 @@ class BtrPlayback {
           ? null
           : ((observedBuffer! - player.state.position).inMilliseconds / 1000)
                 .clamp(0.0, double.infinity);
+      transport?.updateCacheHint(
+        player.state.position,
+        metrics.bufferAheadSeconds,
+      );
       transport?.adaptive.demand(
         playing: player.state.playing,
         buffering: player.state.buffering,
@@ -232,7 +236,7 @@ class BtrPlayback {
   void seek(Duration position) {
     readRecovery.reset();
     metrics.seek(position.inMilliseconds);
-    transport?.seek();
+    transport?.seek(position);
   }
 
   Map<String, Object?> snapshot() {

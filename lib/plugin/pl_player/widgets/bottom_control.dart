@@ -33,6 +33,7 @@ class BottomControl extends StatelessWidget {
   }
 
   void onDragUpdate(ThumbDragDetails duration) {
+    controller.previewSeek(duration.seconds);
     if (!controller.isFileSource && controller.showSeekPreview) {
       controller.updatePreviewIndex(duration.seconds);
       if (controller.hoverDx != null) {
