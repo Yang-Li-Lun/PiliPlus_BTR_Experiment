@@ -1,49 +1,51 @@
 # BTR 上游同步
 
-目前最新穩定使用版為 **PiliPlus-BTR-Upstream-20261027-01**，已於 2026-11-06 依使用者明確決定接受。APK 建置來源為 `790e357f661b935b5eb064d9affa54279b0c51a9`；`codex/btr-stable` 指向該建置來源，`codex/btr-accepted` 指向含接受文件的維護來源。完整定位見 [接受紀錄](BTR_STABLE_ACCEPTANCE_20261106.md)及[版本清單](tool/btr_current_recommendation.json)。
+**後續更新一律從 `codex/btr-development` 建立獨立候選。** 開發線已包含 PiliPlus 2.2.1（`217fb54f5`）、BTR、音畫同步、快速起播、拖曳預載及連續播放的緩衝與恢復邏輯。首次取得完整開發歷史可用 PowerShell 7 執行下列指令。已有此工作樹時只需執行最後一行。
 
-目前有效工具工作樹為 repository 根目錄下 `.btr-wt/up-1027-01`；後續同步在此使用新版工具。2026-10-27 [交付紀錄](BTR_MAINTENANCE_RESULT_20261027.md)及 artifact.json 的未接受狀態是當時紀錄，現行狀態以上述接受紀錄為準。
+~~~powershell
+git clone --single-branch --branch codex/btr-development https://github.com/Yang-Li-Lun/PiliPlus_BTR_Experiment.git
+Set-Location PiliPlus_BTR_Experiment
+pwsh -NoProfile -File .\tool\btr_sync_upstream.ps1 -PlanOnly
+~~~
 
-唯一持續同步的上游是 PiliPlus 官方 main：https://github.com/bggRGjQaUbCoE/PiliPlus.git。
-Android BTR 為本專案自行維護，不追蹤或自動移植 Bilibili-thread-ripper 更新；原 MIT notices 保留。
+`-PlanOnly` 只讀取本機 Git，列出來源提交、接受與穩定基準及上游位置。它不檢查遠端是否有新版本。並行使用其他電腦時，先在開發分支執行 `git fetch --no-tags origin`，確認本機與 `origin/codex/btr-development` 的差異。落後時可用 `git merge --ff-only origin/codex/btr-development`，有分歧則人工審查。
 
-## 維護來源
+## 分支用途
 
-tool/btr_upstream.json 的 requiredFeatures 固定完整功能基準 55fd75e41ae518c0330a11ea646ddf8b8b2bcae2。
-acceptedSource（codex/btr-accepted）已建立；後續同步預設從該 ref 建立候選，必須包含它及 requiredFeatures。bootstrapSource：btr-user-trial-20261027-55fd75e41 僅供尚未建立接受來源的初始化，不是目前預設版本。
-接受來源固定標籤為 btr-maintenance-accepted-20261106-up-1027-01；審查前候選 HEAD c687c98aa290cafc8a36751b00fb7d18a10eb0b0 另由 btr-accepted-candidate-20261106-up-1027-01 保留。
-codex/btr-maintenance 為保留的舊維護線，不是建議 APK 來源；main 也包含 BTR，不是純上游。
-同步工具與 AcceptCandidate 本身不提升 codex/btr-stable、不變更 tool/btr_current_recommendation.json；本次穩定分支與版本清單提升依使用者另外明確指定穩定使用版的授權完成。
-未接受候選只能在明確指定 SourceRef 時接續。測試與建置通過不是 Android 驗收或使用者接受。
+| 來源 | 用途 |
+| --- | --- |
+| `codex/btr-development` | 持續開發，保留已整合的自訂程式碼。每次合併須保留本分支最新提交與已接受歷史。 |
+| 官方 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的 `main` | 唯一同步的上游。純上游鏡像 `codex/upstream-piliplus` 只允許快轉。此儲存庫的 `main` 已含 BTR。 |
+| `codex/btr-update-<RunId>` | 新候選，與開發線及穩定版分開。 |
+| 本機 `codex/btr-accepted`、`codex/btr-stable` | 分別記錄使用者接受的維護來源與穩定 APK 建置來源。詳見[接受紀錄](BTR_STABLE_ACCEPTANCE_20261106.md)及[版本清單](tool/btr_current_recommendation.json)。 |
 
-## 程式碼邊界
+[設定檔](tool/btr_upstream.json)固定保留完整 BTR 基準及分離後的開發基準。只下載開發分支時，以歷史提交辨識穩定與接受基準，無須建立舊分支或標籤。缺少開發分支、本機落後已抓取的開發遠端、來源缺少必要歷史或指定舊分支均會停止。請保留歷史工作樹、標籤、APK、簽章及驗證資料。
 
-Audio Sync Compensation 為獨立候選功能，集中在 `lib/services/audio_sync/`，規則與接線見 [AUDIO_SYNC.md](AUDIO_SYNC.md)。它不依賴 BTR；來源包含此模組時，同步結構檢查會一併保留模組、測試與四個必要接線檔。此候選未被接受前，預設 `codex/btr-accepted` 不包含該功能；不得以文件更新推定已接受或移動接受／穩定分支。
+## 自訂程式碼與共用接線
 
-政策、CDN 身分驗證、排程、Range/ETag、取消、容量、監控及設定集中在 lib/services/btr/。
-player_integration.dart 是 PlPlayerController library 的私有 part/extension，集中 terminal、read-stall、native error、EOF 校正與 seek resume。
-它仍共享 controller 的來源序號、Seek 意圖及生命週期，不是獨立播放器或另一套狀態機。
-共用 open/refresh/seek/play/dispose 留在 controller，保持 native stop → retire GET → reopen、最新 Seek 意圖及原始模式契約。
-播放與事件 hook、影音候選擷取、設定入口、overlay、AudioService task removal 仍須三方審查。
-不建立新 repository/package，不放寬 8 個 HTTP 回應、4 個執行槽、16 個上游連線及清理保護。
+| 功能 | 集中維護位置 | 上游更新時核對 |
+| --- | --- | --- |
+| 選源與快速起播 | [影片頁整合](lib/services/btr/video_detail_integration.dart) | 影片頁控制器傳入影音候選和碼率，延後補查畫質時須核對影片與請求版本。更新網址須保留原畫質、編碼和語言。 |
+| Seek、重新開啟及救援 | [播放器整合](lib/services/btr/player_integration.dart) | 播放器控制器保留公開方法、來源切換和事件訂閱。核對兩處拖曳預載、播放意圖及先停止原生播放器再釋放舊請求的順序。 |
+| 倍速緩衝與傳輸 | [BTR 模組](lib/services/btr/) 中的 `buffer_plan.dart`、`playback.dart`、`transport.dart` | 核對碼率、倍速、緩衝設定、單來源 Range 驗證及容量上限。保留 MIT notices，不自動移植其他 BTR 專案。 |
+| 音畫同步 | [獨立模組](lib/services/audio_sync/)及[說明](AUDIO_SYNC.md) | 播放器建立與釋放、換片及設定入口。模組不依賴 BTR。 |
+| Android 畫面更新 | [VideoOutput 覆寫](android/media-kit-video/)、[Gradle 接線](android/build.gradle.kts) | 核對 Flutter 畫面通知、影格進度、JNI 與混淆保留規則。三個 media-kit 鎖定提交任一變更即停止，審查相容性後才更新 [檢查腳本](tool/btr_verify_features.ps1) 的對應版本。 |
+
+兩個整合檔透過 Dart 私有 extension 共用原控制器狀態。原生播放、生命週期、設定與畫面仍須審查共用檔案。上游也有改動的自訂檔案會列入 `features.log`，即使 Git 自動合併成功也應逐一比對。
 
 ## 建立候選
 
-在最新維護工具所在的新候選工作樹，先讀 AGENTS.md、本文件、BTR_EXPERIMENT.md、BTR_DEVELOPMENT_INDEX.md、版本清單及實際 Git 狀態。
+確認開發分支已提交要保留的修改，先讀 `AGENTS.md`、[實驗說明](BTR_EXPERIMENT.md)、[開發資料索引](BTR_DEVELOPMENT_INDEX.md)及 Git 狀態。每次使用新的短名稱，或省略 `-RunId` 讓工具產生時間戳記。
 
 ~~~powershell
-pwsh -NoProfile -File .\tool\btr_sync_upstream.ps1 -RunId <唯一短名稱>
+pwsh -NoProfile -File .\tool\btr_sync_upstream.ps1 -RunId update-01
 ~~~
 
-預設從已接受來源建立 codex/btr-update-<RunId>，工作樹固定為本 repository 的 .btr-wt/<RunId>，不逐層巢狀。
-當工具 checkout 比來源新，只帶入已提交的維護文件與 tool；應用功能仍來自接受來源。來源較新時保留其工具，分歧則停止審查。
-未提交工具需先在新候選提交；其他 owner 未提交檔不 stash、不搬移、不清除。
-明確接續未接受候選時加 -SourceRef <候選分支或固定SHA>；不得因此提升接受來源。
+工具僅抓取官方 main，保留 `btr-pre-sync-<RunId>`，在同一儲存庫的 `.btr-wt/<RunId>` 建立候選。報告保存在執行工具的工作樹 `evidence/upstream-sync/<RunId>/sync.json`。接續其他候選須明確指定 `-SourceRef`，且它須包含完整開發歷史。
 
-只 fetch 官方 main，不抓 tags、不 prune、不強制更新；純上游鏡像只允許 fast-forward。
-保留 btr-pre-sync-<RunId>、evidence/upstream-sync/<RunId>/sync.json。已有 ref、路徑或 run 拒絕覆用。
-衝突保留 index/MERGE_HEAD，讀 base/ours/theirs 後精確 stage，不整檔選 ours/theirs、不自動 abort。
-驗證 source 和 upstream 都是候選祖先。
+- 無衝突時自動合併、核對雙方祖先及功能接線。檢查失敗會保留候選與報告，等待處理。
+- 發生衝突時保留 index 和 MERGE_HEAD。比對基準、本機及上游三方內容，逐檔處理並提交。再用報告中的兩個 SHA 執行下方檢查。
+- 在候選工作樹完成必要驗證與 ARM64 DEV APK，檢查共用檔案及既有未解問題。確認要納入開發線後，回到乾淨的 `codex/btr-development` 工作樹執行 `git merge --ff-only codex/btr-update-<RunId>`。如開發線已前進，重新整合最新來源。這一步不調整穩定版。
 
 ## 驗證與工具鏈
 
@@ -89,7 +91,7 @@ pwsh -NoProfile -File .\tool\btr_sync_upstream.ps1 -AcceptCandidate <完整候�
 
 以 compare-and-swap 前進 codex/btr-accepted，保留 evidence/source-acceptance 收據；不變更建議版本、穩定分支或裝置。
 ref 已 checkout、歷史缺前一接受來源、未提交、或 SHA 不等於 HEAD 時停止。
-日後直接要求「同步 PiliPlus 最新版本並保留 BTR 功能」，並使用本工具所在候選路徑。
+若接受提交領先開發分支，須先在開發工作樹審查並快轉至該提交，後續同步才可繼續。
 本機安全回歸：pwsh -NoProfile -File .\tool\btr_sync_tests.ps1（只用 disposable Git fixtures）。
 保留原始 evidence、候選、分支與 APK；不 push、不建 PR、不發布、不自動裝機。
 歷史同步報告為 BTR_UPSTREAM_RESULT_20261016.md；驗收缺口見 BTR_DEVELOPMENT_INDEX.md。

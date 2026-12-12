@@ -1,3 +1,5 @@
+> **PiliPlus BTR 開發版**　後續更新使用 `codex/btr-development`。請先看[上游同步與自訂功能維護指南](BTR_UPSTREAM.md)，另見[穩定使用版紀錄](BTR_DEVELOPMENT_INDEX.md)。
+
 <div align="center">
     <img width="200" height="200" src="assets/images/logo/logo.png">
 </div>
