@@ -32,7 +32,7 @@ foreach ($file in $custom) {
 }
 # Structural tripwires, not semantic/device acceptance. Review shared files and run tests.
 $checks = @{
-    'lib/services/btr/scheduler.dart'=@('class BtrAdaptive', 'pieceSizeFor\(', 'windowBytes', 'videoDepth')
+    'lib/services/btr/scheduler.dart'=@('resourceLimit = 16;', 'class BtrAdaptive', 'pieceSizeFor\(', 'windowBytes', 'videoDepth')
     'lib/services/btr/transport.dart'=@('class BtrTransport', 'BtrNetwork.validate', 'close\(', 'void prime\(', 'void preview\(', 'isNextGap\(\)', 'adaptive\.pieceSizeFor\(', 'adaptive\.resetDemand\(\)')
     'lib/services/btr/network.dart'=@('HttpHeaders.ifRangeHeader', 'static int validate')
     'lib/services/btr/policy.dart'=@('ali', 'BtrMode')
@@ -56,7 +56,6 @@ $checks = @{
     'lib/services/playback_seek_intent.dart'=@('class PlaybackSeekIntent', 'sourceOpened')
     'lib/services/audio_session.dart'=@('btrRecoveryPending')
     'lib/services/btr/proxy_capacity.dart'=@('activeLimit = 4;', 'responseLimit = 8;')
-    'lib/services/btr/scheduler.dart'=@('resourceLimit = 16;')
     'lib/plugin/pl_player/view/view.dart'=@('BtrMonitor', 'previewSeek\(', 'btrPlaybackIntentRevision')
     'lib/services/audio_handler.dart'=@('onTaskRemoved', 'PlaybackTaskScope.closeAll')
     'lib/services/playback_task_scope.dart'=@('class PlaybackTaskScope', 'closeAll')
