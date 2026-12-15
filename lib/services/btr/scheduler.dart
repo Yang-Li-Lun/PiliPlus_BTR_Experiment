@@ -3,6 +3,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:PiliPlus/services/btr/buffer_plan.dart';
+
 class BtrCancelled implements Exception {
   const BtrCancelled();
 }
@@ -169,7 +171,11 @@ class BtrAdaptive {
   double connectionBps = 0;
   double pieceMs = 0;
   // Scheduling deadlines are always wall time, even at non-unit playback rates.
+  static const windowBytes = 4 * 1024 * 1024;
+  int get videoDepth => math.max(1, scheduler.limit - 2);
   double ahead = 0;
+  double _highWater = 0;
+  int? _lastDemand;
   double rate = 1;
   double? videoAhead, audioAhead;
   double remaining({required bool audio}) =>
@@ -223,6 +229,8 @@ class BtrAdaptive {
     }
   }
 
+  void resetDemand() => _lastDemand = null;
+
   void demand({
     required bool playing,
     required bool buffering,
@@ -231,37 +239,49 @@ class BtrAdaptive {
     double? audioAhead,
     double rate = 1,
   }) {
-    this.rate = rate.isFinite && rate > 0 ? rate : 1;
+    final at = now();
+    final previousRate = this.rate;
+    this.rate = BtrBufferPlan.validRate(rate);
     this.videoAhead = videoAhead == null ? null : videoAhead / this.rate;
     this.audioAhead = audioAhead == null ? null : audioAhead / this.rate;
-    final previous = this.ahead;
     this.playing = playing;
     this.buffering = buffering;
-    _knownAhead = ahead != null || videoAhead != null || audioAhead != null;
-    final available =
-        ahead ??
-        (videoAhead != null && audioAhead != null
-            ? math.min(videoAhead, audioAhead)
-            : videoAhead ?? audioAhead ?? 0.0);
-    this.ahead = available / this.rate;
-    final shrinking =
-        _knownAhead && this.ahead < previous - .2 && this.ahead < 12;
-    final busy =
-        scheduler.active >= scheduler.limit - 1 && scheduler.queued > 0;
-    // A small ordered window can saturate all useful slots without leaving
-    // a queued request. Allow a bounded trial before playback runs dry.
-    final constrained = shrinking && scheduler.active >= scheduler.limit - 2;
-    final at = now();
+
+    // Continuous playback ends at the first exhausted track or range.
+    final bounds = [ahead, videoAhead, audioAhead].whereType<double>();
+    _knownAhead = bounds.isNotEmpty;
+    this.ahead = _knownAhead ? bounds.reduce(math.min) / this.rate : 0;
+
+    // Measure cumulative loss during uninterrupted, saturated demand.
+    // Reset the reference when samples are no longer comparable.
+    final saturated = scheduler.active >= videoDepth;
+    final last = _lastDemand;
+    _lastDemand = playing && saturated && _knownAhead ? at : null;
+    if (_lastDemand == null ||
+        last == null ||
+        at < last ||
+        at - last > 1500 ||
+        previousRate != this.rate) {
+      _highWater = this.ahead;
+    }
+    _highWater = math.max(_highWater, this.ahead);
+    final draining =
+        this.ahead < BtrBufferPlan.refillSeconds &&
+        _highWater - this.ahead > .2;
+    final urgent =
+        this.ahead < 6 &&
+        scheduler.queued > 0 &&
+        scheduler.active >= scheduler.limit - 1;
     if (!automatic ||
         !playing ||
-        (this.ahead >= 6 && !shrinking) ||
-        (!busy && !constrained) ||
+        (!urgent && !draining) ||
         at < _restUntil ||
         at - _changed < 2500 ||
         _trialFrom != null ||
         throughput <= 0) {
       return;
     }
+    _highWater = this.ahead;
     final next = ladder.where((v) => v > scheduler.limit).firstOrNull;
     if (next == null) return;
     _baseline = throughput;
@@ -297,15 +317,15 @@ class BtrAdaptive {
       final blocks = (bytes / 65536).ceil().clamp(1, 4);
       return math.min(bulk, blocks * 65536);
     }
-    if (!playing && !buffering) return bulk;
     final seconds = remaining(audio: false);
-    if (!buffering && seconds >= 12) return bulk;
-    final cap = buffering || seconds < 4 || scheduler.limit >= 16
-        ? 256
-        : scheduler.limit >= 12
-        ? 384
-        : 512;
-    return math.min(bulk, cap * 1024);
+    if (!buffering && (!playing || seconds >= BtrBufferPlan.refillSeconds)) {
+      return bulk;
+    }
+    // The ordered queue is byte-limited. Fit one whole piece per slot,
+    // otherwise a fast earlier sample can leave most connections idle.
+    final share = (windowBytes / videoDepth).ceil();
+    final urgent = buffering || seconds < 4;
+    return math.min(bulk, urgent ? math.min(share, 256 * 1024) : share);
   }
 
   int rescueDelayMs({required bool audio}) {

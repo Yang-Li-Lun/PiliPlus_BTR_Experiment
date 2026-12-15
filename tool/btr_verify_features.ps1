@@ -32,11 +32,12 @@ foreach ($file in $custom) {
 }
 # Structural tripwires, not semantic/device acceptance. Review shared files and run tests.
 $checks = @{
-    'lib/services/btr/transport.dart'=@('class BtrTransport', 'BtrNetwork.validate', 'close\(', 'void prime\(', 'void preview\(', 'isNextGap\(\)')
+    'lib/services/btr/scheduler.dart'=@('class BtrAdaptive', 'pieceSizeFor\(', 'windowBytes', 'videoDepth')
+    'lib/services/btr/transport.dart'=@('class BtrTransport', 'BtrNetwork.validate', 'close\(', 'void prime\(', 'void preview\(', 'isNextGap\(\)', 'adaptive\.pieceSizeFor\(', 'adaptive\.resetDemand\(\)')
     'lib/services/btr/network.dart'=@('HttpHeaders.ifRangeHeader', 'static int validate')
     'lib/services/btr/policy.dart'=@('ali', 'BtrMode')
     'lib/services/btr/settings.dart'=@('btrSettingsV2', '128')
-    'lib/services/btr/playback.dart'=@('BtrPlayback', 'prepare\(', 'close\(', 'BtrBufferPlan\(', '_syncBuffer\(player, rate, duration\)')
+    'lib/services/btr/playback.dart'=@('BtrPlayback', 'prepare\(', 'close\(', 'BtrBufferPlan\(', '_syncBuffer\(player, rate, duration\)', 'adaptive\.demand\(', 'videoAhead: videoAhead', 'audioAhead: audioAhead')
     'lib/services/btr/buffer_plan.dart'=@('class BtrBufferPlan', 'targetSeconds', 'refillSeconds', 'forwardMiB', 'applyChecked', 'refillAt')
     'lib/services/btr/read_recovery.dart'=@('shouldUnpause', 'canDrain\(')
     'lib/services/btr/source_prefetch.dart'=@('class BtrSourcePrefetch', 'prime\(', 'take\(')

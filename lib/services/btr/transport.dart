@@ -692,7 +692,7 @@ class BtrTrack {
 
   Stream<Uint8List> _ordered(BtrRange range, _Demand demand) async* {
     final token = demand.token;
-    const window = 4 * 1024 * 1024;
+    const window = BtrAdaptive.windowBytes;
     const headBytes = 65536;
     // Never let speculative data for a stalled consumer occupy the head slots
     // of the other admissible handlers. Their GETs remain valid and independent.
@@ -776,7 +776,7 @@ class BtrTrack {
             !other.token.cancelled,
       );
       // Keep distant speculative data bounded even if the head stalls.
-      final depth = math.max(1, owner.scheduler.limit - 2);
+      final depth = adaptive.videoDepth;
       final count = older ? 1 : (audio ? math.min(4, depth) : depth);
       final bulk = adaptive.pieceSizeFor(
         audio: audio,
@@ -791,14 +791,17 @@ class BtrTrack {
             : cursor == range.start + headBytes && demand.generation > 0
             ? math.min(128 * 1024, bulk)
             : bulk;
-        final end = math.min(cursor + size - 1, range.end);
-        final piece = BtrRange(cursor, end);
         // A lone reader can use the original full window. Every actual new
         // GET now reclaims old speculation (including same-generation reads)
         // before waiting for capacity, keeping its head reachable. Overlap
         // still reserves head space within the shared 4 MiB cap.
         final limit = needsHead || !sharing ? window : speculativeLimit;
-        if (_reservedBytes + piece.length > limit) break;
+        final free = limit - _reservedBytes;
+        if (free < math.min(size, headBytes) && free < range.end - cursor + 1) {
+          break;
+        }
+        final end = math.min(cursor + math.min<int>(size, free) - 1, range.end);
+        final piece = BtrRange(cursor, end);
         final offset = cursor;
         final pieceToken = BtrCancel();
         final demanded = Completer<void>();
@@ -1598,6 +1601,7 @@ class BtrTransport {
     // mpv may satisfy a seek from its demux cache without opening another GET.
     // Notification alone must never truncate the currently consumed streams.
     _seekGeneration++;
+    adaptive.resetDemand();
     _resetReadFailure();
     _preview?.cancel();
     if (target != null) _anticipate(target);

@@ -144,6 +144,28 @@ void main() {
     expect(metrics.networkBytes - before, result.length);
   });
 
+  test('refill can occupy all video slots within the byte window', () async {
+    await setup(const Duration(seconds: 5));
+    scheduler.limit = 12;
+    transport.adaptive
+      ..connectionBps = 100 * 1024 * 1024
+      ..demand(playing: true, buffering: false, ahead: 16);
+    final release = Completer<void>();
+    cdn.handler = (_, _, _) async {
+      await release.future;
+      return false;
+    };
+    final read = fetchLocal(url, range: 'bytes=65536-');
+    try {
+      await waitUntil(() => scheduler.videoActive == 10);
+    } finally {
+      release.complete();
+    }
+    expect(await read, bytes.sublist(65536));
+    expect(transport.tracks['video']!.peakReservedBytes, 4 * 1024 * 1024);
+    expect(scheduler.active, 0);
+  });
+
   test(
     'a sole reader uses the original full window without raising the cap',
     () async {
