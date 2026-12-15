@@ -50,14 +50,44 @@ class _Demand {
 }
 
 class _QueuedPiece {
-  _QueuedPiece(this.range, this.token, this.demanded, this.result) {
-    result.then((value) => completed = value);
-  }
+  _QueuedPiece(this.range, this.token);
   final BtrRange range;
   final BtrCancel token;
-  final Completer<void> demanded;
-  final Future<_PieceResult> result;
+  final demanded = Completer<void>();
+  late final Future<_PieceResult> result;
   _PieceResult? completed;
+  Uint8List? previousTail;
+
+  // A partial response can arrive before its turn. Only the head drains
+  // this buffer. A blocked socket needs at most one pending wake-up.
+  Uint8List? _data;
+  int available = 0;
+  Completer<void>? _changed;
+
+  void _wake() {
+    _changed?.complete();
+    _changed = null;
+  }
+
+  void publish(_Attempt attempt) {
+    if (attempt.received == range.length ||
+        attempt.received - available < 65536) {
+      return;
+    }
+    _data ??= attempt.data;
+    if (!identical(_data, attempt.data)) return;
+    available = attempt.received;
+    _wake();
+  }
+
+  void watch(Future<_PieceResult> task) {
+    result = task;
+    task.then((value) {
+      if (!demanded.isCompleted) _data = null;
+      completed = value;
+      _wake();
+    });
+  }
 }
 
 // Only transport interruptions may be retried. Protocol/identity violations and
@@ -105,6 +135,7 @@ class BtrTrack {
   final _jobs = <Future<void>>{};
   final _demands = <_Demand>{};
   int _nextDemand = 0;
+  int? _interruptedId;
   int _recoverableFailures = 0;
   int? _failedOffset;
   int _latestGetGeneration = 0;
@@ -599,6 +630,12 @@ class BtrTrack {
           });
         }
       }
+      if (stage == 'upstream' &&
+          outcome == 'recoverable' &&
+          demand.id == _nextDemand &&
+          demand.generation == owner._seekGeneration) {
+        _interruptedId = demand.id;
+      }
       if (!sent) {
         try {
           request.response.statusCode = 502;
@@ -703,6 +740,7 @@ class BtrTrack {
     final jobs = <Future<void>>{};
     var cursor = range.start;
     var head = cursor;
+    Uint8List? tail;
     var reserved = 0;
     final queue = Queue<_QueuedPiece>();
     Future<void>? reclaiming;
@@ -804,7 +842,7 @@ class BtrTrack {
         final piece = BtrRange(cursor, end);
         final offset = cursor;
         final pieceToken = BtrCancel();
-        final demanded = Completer<void>();
+        final entry = _QueuedPiece(piece, pieceToken);
         final unlinkPiece = scope.listen(pieceToken.cancel);
         Future<_PieceResult> run() async {
           try {
@@ -821,9 +859,7 @@ class BtrTrack {
             }
             return _PieceResult(
               await _piece(
-                piece,
-                pieceToken,
-                demanded: demanded.future,
+                entry,
                 demand: demand,
                 isHead: () => offset == head,
                 isNextGap: () =>
@@ -858,7 +894,8 @@ class BtrTrack {
             jobs.remove(finished);
           }),
         );
-        queue.add(_QueuedPiece(piece, pieceToken, demanded, task));
+        entry.watch(task);
+        queue.add(entry);
         reserved += piece.length;
         demand.reservedBytes = reserved;
         _reservedBytes += piece.length;
@@ -876,11 +913,38 @@ class BtrTrack {
           await scope.bind((_capacityChanged ??= Completer<void>()).future);
           continue;
         }
-        final entry = queue.removeFirst();
-        entry.demanded.complete();
-        final result = await scope.bind(entry.result);
+        final entry = queue.removeFirst()
+          ..previousTail = tail
+          ..demanded.complete();
+        var sent = 0;
+        while (entry.completed == null) {
+          scope.check();
+          final end = entry.available;
+          if (end > sent) {
+            yield Uint8List.sublistView(entry._data!, sent, end);
+            sent = end;
+          } else {
+            await scope.bind((entry._changed ??= Completer<void>()).future);
+          }
+        }
+        scope.check();
+        final result = entry.completed!;
         if (result.error case final error?) throw error;
-        yield result.bytes!;
+        final bytes = result.bytes!;
+        // A competing attempt may finish first. Never splice its suffix
+        // onto bytes it contradicts, even with a matching strong validator.
+        if (sent > 0 && !identical(entry._data, bytes)) {
+          for (var i = 0; i < sent; i++) {
+            if (bytes[i] != entry._data![i]) {
+              throw const BtrFailure('identity-changed');
+            }
+          }
+        }
+        yield sent == 0 ? bytes : Uint8List.sublistView(bytes, sent);
+        if (entry.range.end < range.end) {
+          tail ??= Uint8List(4096);
+          tail.setRange(0, tail.length, bytes, bytes.length - tail.length);
+        }
         reserved -= entry.range.length;
         demand.reservedBytes = reserved;
         _releaseBytes(entry.range.length);
@@ -899,14 +963,14 @@ class BtrTrack {
   }
 
   Future<Uint8List> _piece(
-    BtrRange range,
-    BtrCancel token, {
+    _QueuedPiece entry, {
     required _Demand demand,
-    required Future<void> demanded,
     required bool Function() isHead,
     required bool Function() isNextGap,
     required int Function() priority,
   }) async {
+    final range = entry.range;
+    final token = entry.token;
     final scope = BtrCancel();
     final unlink = token.listen(scope.cancel);
     const budget = Duration(seconds: 25);
@@ -924,7 +988,7 @@ class BtrTrack {
           if (round == 2 && !isHead()) {
             activeTime.stop();
             timer.cancel();
-            await scope.bind(demanded);
+            await scope.bind(entry.demanded.future);
             scope.check();
             final remaining = budget - activeTime.elapsed;
             if (remaining <= Duration.zero) {
@@ -961,10 +1025,24 @@ class BtrTrack {
           }
         }
 
-        void launch(_Attempt attempt, BtrCancel cancel, bool copy) {
+        void launch(
+          _Attempt attempt,
+          BtrCancel cancel,
+          bool copy, {
+          Uint8List? overlap,
+        }) {
           tasks.add(() async {
             try {
-              await _attempt(range, attempt, cancel, priority, demand, isHead);
+              await _attempt(
+                range,
+                attempt,
+                cancel,
+                priority,
+                demand,
+                isHead,
+                overlap: overlap,
+                delivery: copy ? null : entry,
+              );
               if (!winner.isCompleted) winner.complete(attempt.data);
             } catch (e) {
               lastError = e;
@@ -985,7 +1063,15 @@ class BtrTrack {
           }());
         }
 
-        launch(main, mainToken, false);
+        // After an immediate transient failure there was no time for a
+        // hedge. The retry can use the same checked overlap instead.
+        final retryTail =
+            round > 0 &&
+                prefix == null &&
+                (adaptive.playing || adaptive.buffering)
+            ? entry.previousTail
+            : null;
+        launch(main, mainToken, false, overlap: retryTail);
         hedgeTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
           if (scope.cancelled ||
               winner.isCompleted ||
@@ -1037,10 +1123,20 @@ class BtrTrack {
           hedgeStarted = true;
           _hedges++;
           metrics.hedges++;
+          // With no progress, a duplicate of the exact same Range can hit
+          // the same stalled cache entry. Read across the verified boundary.
+          final overlap =
+              retryTail == null &&
+                  head &&
+                  main.received == 0 &&
+                  (adaptive.playing || adaptive.buffering)
+              ? entry.previousTail
+              : null;
           metrics.event('hedge', {
             'track': spec.kind,
             'position': head ? 'head' : 'next-gap',
             'aheadWallSeconds': ahead,
+            if (overlap != null) 'overlapBytes': overlap.length,
           });
           final kept =
               main.validated &&
@@ -1051,7 +1147,7 @@ class BtrTrack {
           final bytes = Uint8List(range.length);
           if (kept > 0) bytes.setRange(0, kept, main.data);
           hedge = _Attempt(bytes, kept);
-          launch(hedge!, hedgeToken, true);
+          launch(hedge!, hedgeToken, true, overlap: overlap);
         });
         try {
           final result = await scope.bind(winner.future);
@@ -1096,8 +1192,10 @@ class BtrTrack {
     BtrCancel token,
     int Function() priority,
     _Demand? demand,
-    bool Function() isHead,
-  ) async {
+    bool Function() isHead, {
+    Uint8List? overlap,
+    _QueuedPiece? delivery,
+  }) async {
     final id = sample!.identity;
     final scope = BtrCancel();
     final unlink = token.listen(scope.cancel);
@@ -1105,7 +1203,10 @@ class BtrTrack {
     var phase = 'scheduler';
     final queuedAt = metrics.now();
     int? startedAt;
-    final remaining = BtrRange(piece.start + attempt.received, piece.end);
+    final remaining = BtrRange(
+      piece.start + attempt.received - (overlap?.length ?? 0),
+      piece.end,
+    );
     BtrHttpLease? lease;
     StreamIterator<List<int>>? reader;
     var complete = false;
@@ -1142,23 +1243,40 @@ class BtrTrack {
       );
       attempt.validated = true;
       phase = 'body';
+      var checked = 0;
       reader = StreamIterator(lease.response);
       while (await scope.bind(
         reader.moveNext().timeout(network.stallTimeout),
       )) {
         final bytes = reader.current;
         metrics.received(spec.kind, bytes.length);
-        if (attempt.received + bytes.length > piece.length) {
+        var skip = 0;
+        if (overlap != null) {
+          while (checked < overlap.length && skip < bytes.length) {
+            if (bytes[skip++] != overlap[checked++]) {
+              throw const BtrFailure('identity-changed');
+            }
+          }
+        }
+        final count = bytes.length - skip;
+        if (attempt.received + count > piece.length) {
           throw const BtrFailure('body-overrun');
         }
         attempt.data.setRange(
           attempt.received,
-          attempt.received + bytes.length,
+          attempt.received + count,
           bytes,
+          skip,
         );
         attempt
-          ..received += bytes.length
+          ..received += count
           ..progress = DateTime.now().millisecondsSinceEpoch;
+        if (delivery != null &&
+            lease.response.contentLength == remaining.length &&
+            (adaptive.buffering ||
+                adaptive.playing && adaptive.remaining(audio: audio) < 12)) {
+          delivery.publish(attempt);
+        }
       }
       if (attempt.received != piece.length) {
         throw const BtrFailure('body-short');
@@ -1300,6 +1418,22 @@ class BtrTransport {
   int? _readFailureAt;
   String? _readFailureKind;
   int? get currentReadFailureAt => _readFailureAt;
+
+  // An exhausted response cannot deliver another byte. A later request,
+  // even before it has delivered data, invalidates this evidence.
+  (String, int)? get interruptedRead {
+    if (_closed || _retiring || _readFailureAt == null) return null;
+    for (final track in tracks.values) {
+      if (!track.terminal &&
+          track._latestGetGeneration == _seekGeneration &&
+          track._interruptedId == track._nextDemand &&
+          track._demands.isEmpty) {
+        return (track.spec.kind, track._nextDemand);
+      }
+    }
+    return null;
+  }
+
   void _readFailure(int generation, String kind) {
     if (generation != _seekGeneration) return;
     if (kind == 'head-attempt') {
@@ -1315,6 +1449,9 @@ class BtrTransport {
   }
 
   void _resetReadFailure() {
+    for (final track in tracks.values) {
+      track._interruptedId = null;
+    }
     _readFailureAt = null;
     _readFailureKind = null;
     _headFailures = 0;

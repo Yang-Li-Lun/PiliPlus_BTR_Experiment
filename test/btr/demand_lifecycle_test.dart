@@ -576,6 +576,35 @@ void main() {
     },
   );
 
+  test('a newer GET supersedes a lost response before any new bytes arrive', () async {
+    final gate = Completer<void>();
+    var broken = true;
+    cdn.handler = (request, range, _) async {
+      if (!broken) {
+        await gate.future;
+        return false;
+      }
+      request.response.statusCode = 503;
+      await request.response.close();
+      return true;
+    };
+    Future<Uint8List> read() => fetchLocal(urls['video']!, range: 'bytes=1000000-1065535');
+    await expectLater(read(), throwsA(anything));
+    await transport.settled;
+    expect(transport.interruptedRead, ('video', 1));
+    broken = false;
+    final retry = read();
+    try {
+      await waitUntil(() => transport.interruptedRead == null);
+      expect(metrics.deliveredBytes, 0);
+    } finally {
+      gate.complete();
+    }
+    expect(await retry, orderedEquals(video.sublist(1000000, 1065536)));
+    await transport.settled;
+    expect(transport.interruptedRead, isNull);
+  });
+
   test(
     'a long GET rearms only after delivering bytes across the failed offset',
     () async {

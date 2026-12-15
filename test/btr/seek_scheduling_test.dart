@@ -54,6 +54,189 @@ void main() {
     await cdn.close();
   });
 
+  const block = 65536;
+  const gap = 2 * block;
+
+  Future<void> refill() async {
+    await setup(const Duration(seconds: 5));
+    transport.adaptive
+      ..connectionBps = 100 * 1024 * 1024
+      ..demand(playing: true, buffering: false, ahead: 3);
+  }
+
+  for (final corrupt in [false, true]) {
+    test(
+      'mid-stream rescue verifies the previous boundary (corrupt: $corrupt)',
+      () async {
+        await refill();
+        final release = Completer<void>();
+        var overlap = 0;
+        cdn.handler = (r, range, _) async {
+          if (range.start == gap) await release.future;
+          if (range.start >= gap || range.end < gap) return false;
+          overlap = gap - range.start;
+          if (!corrupt) return false;
+          r.response.statusCode = 206;
+          r.response.contentLength = range.length;
+          r.response.headers
+            ..set('etag', '"fixture-v1"')
+            ..set(
+              'content-range',
+              'bytes ${range.start}-${range.end}/${bytes.length}',
+            );
+          final data = bytes.sublist(range.start, range.end + 1);
+          data[overlap - 1] ^= 1;
+          r.response.add(data);
+          await r.response.close();
+          return true;
+        };
+        final read = fetchLocal(
+          url,
+          range: 'bytes=$block-${gap + 4 * block - 1}',
+        );
+        try {
+          if (corrupt) {
+            await expectLater(read, throwsA(anything));
+            expect(transport.tracks['video']!.terminal, isTrue);
+            expect(metrics.deliveredBytes, block);
+          } else {
+            expect(
+              await read.timeout(const Duration(seconds: 2)),
+              orderedEquals(bytes.sublist(block, gap + 4 * block)),
+            );
+            await transport.settled;
+            expect(metrics.deliveredBytes, 5 * block);
+          }
+          expect(overlap, inInclusiveRange(1, 4096));
+          expect(cdn.requests.last.$3, '"fixture-v1"');
+          expect(cdn.requests.map((r) => r.$1).toSet(), hasLength(1));
+          expect(metrics.hedges, 1);
+        } finally {
+          release.complete();
+          await transport.settled;
+        }
+        expect(scheduler.active, 0);
+      },
+    );
+  }
+
+  test(
+    'a partial head reaches the reader before the rest of the range',
+    () async {
+      await refill();
+      final release = Completer<void>();
+      final flushed = Completer<void>();
+      cdn.handler = (r, range, _) async {
+        if (range.start != gap || flushed.isCompleted) {
+          if (range.end >= gap) await release.future;
+          return false;
+        }
+        r.response.statusCode = 206;
+        r.response.contentLength = range.length;
+        r.response.headers
+          ..set('etag', '"fixture-v1"')
+          ..set(
+            'content-range',
+            'bytes ${range.start}-${range.end}/${bytes.length}',
+          );
+        r.response.add(bytes.sublist(gap, gap + block));
+        await r.response.flush();
+        flushed.complete();
+        await release.future;
+        r.response.add(bytes.sublist(gap + block, range.end + 1));
+        await r.response.close();
+        return true;
+      };
+      final read = fetchLocal(
+        url,
+        range: 'bytes=$block-${gap + 4 * block - 1}',
+      );
+      try {
+        await flushed.future.timeout(const Duration(seconds: 2));
+        await waitUntil(() => metrics.deliveredBytes == 2 * block)
+            .timeout(const Duration(seconds: 1));
+      } finally {
+        release.complete();
+        expect(
+          await read,
+          orderedEquals(bytes.sublist(block, gap + 4 * block)),
+        );
+      }
+      await transport.settled;
+      expect(metrics.deliveredBytes, 5 * block);
+      expect(scheduler.active, 0);
+    },
+  );
+
+  test(
+    'a rescue continues a partially delivered piece without replay',
+    () async {
+      await refill();
+      final release = Completer<void>();
+      final prefix = Completer<void>();
+      cdn.handler = (r, range, _) async {
+        if (range.start != gap || prefix.isCompleted) return false;
+        r.response.statusCode = 206;
+        r.response.contentLength = range.length;
+        r.response.headers
+          ..set('etag', '"fixture-v1"')
+          ..set(
+            'content-range',
+            'bytes ${range.start}-${range.end}/${bytes.length}',
+          );
+        r.response.add(bytes.sublist(gap, gap + block));
+        await r.response.flush();
+        prefix.complete();
+        await release.future;
+        r.response.deadline = Duration.zero;
+        return true;
+      };
+      try {
+        final read = fetchLocal(
+          url,
+          range: 'bytes=$block-${gap + 4 * block - 1}',
+        );
+        expect(
+          await read.timeout(const Duration(seconds: 3)),
+          orderedEquals(bytes.sublist(block, gap + 4 * block)),
+        );
+        await transport.settled;
+        expect(prefix.isCompleted, isTrue);
+        expect(cdn.requests.last.$2.start, gap + block);
+        expect(cdn.requests.last.$3, '"fixture-v1"');
+        expect(metrics.resumedBytes, block);
+        expect(metrics.deliveredBytes, 5 * block);
+        expect(metrics.terminalFailures, 0);
+      } finally {
+        release.complete();
+      }
+      expect(scheduler.active, 0);
+    },
+  );
+
+  test(
+    'a failed range can retry across the boundary without a new source',
+    () async {
+      await refill();
+      cdn.handler = (r, range, _) async {
+        if (range.start != gap) return false;
+        r.response.statusCode = 503;
+        await r.response.close();
+        return true;
+      };
+      expect(
+        await fetchLocal(url, range: 'bytes=$block-${gap + 4 * block - 1}'),
+        orderedEquals(bytes.sublist(block, gap + 4 * block)),
+      );
+      await transport.settled;
+      expect(cdn.requests.last.$2.start, gap - 4096);
+      expect(metrics.retries, 1);
+      expect(metrics.deliveredBytes, 5 * block);
+      expect(transport.interruptedRead, isNull);
+      expect(scheduler.active, 0);
+    },
+  );
+
   test('a sole briefly blocked reader keeps its completed prefetch', () async {
     await setup(const Duration(seconds: 5));
     transport.adaptive.connectionBps = 100 * 1024 * 1024;

@@ -308,6 +308,7 @@ class Transport implements BtrTransport {
   bool currentSeekHasLocalFailure = false;
   bool seekRequiresPlayerRetirement = false;
   int? currentReadFailureAt;
+  (String, int)? interruptedRead;
   final tracks = <String, BtrTrack>{};
   void seek([Duration? target]) { currentSeekHasLocalFailure = false; }
   Completer<void>? retiring;
@@ -1361,6 +1362,24 @@ Future<void> main() async {
     c._checkBtrPlayback(s); s.now = 15000; c._checkBtrPlayback(s);
     await Future<void>.delayed(const Duration(milliseconds: 40));
     check(c.completionCount == 0 && p.calls.contains('open:2520'), 'false end switched episode or lost position');
+  }));
+  await scenario('an exhausted read uses the native deadline only while the same gap remains', () => fast(() async {
+    for (final state in ['dead', 'refilling', 'reconnected', 'new-failure', 'healthy', 'paused']) {
+      final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;
+      final transport = s.transport as Transport;
+      p.state..completed = false..playing = true..buffering = true..position = const Duration(seconds: 52);
+      s.metrics.bufferAheadSeconds = state == 'healthy' ? 9 : 0;
+      c.isBuffering.value = true;
+      transport.interruptedRead = ('video', 4);
+      c._checkBtrPlayback(s);
+      if (state == 'refilling') s.metrics.bufferAheadSeconds = 4;
+      if (state == 'reconnected') transport.interruptedRead = null;
+      if (state == 'new-failure') transport.interruptedRead = ('video', 5);
+      if (state == 'paused') c._seekIntent.requestPlaying(false);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      check(p.calls.contains('open:52') == (state == 'dead'), 'unexpected reopen: ' + state);
+      check(s.metrics.playerErrors == 0, 'invented a native error');
+    }
   }));
   await scenario('mid-film empty cache sustained without a native read error recovers', () => fast(() async {
     final c = Subject(), p = c._videoPlayerController!, s = c._btrPlayback!;

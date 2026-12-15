@@ -192,7 +192,10 @@ extension _BtrPlayerIntegration on PlPlayerController {
     }
   }
 
-  void _scheduleBtrReadRecovery(BtrPlayback session) {
+  void _scheduleBtrReadRecovery(
+    BtrPlayback session, {
+    bool Function()? interrupted,
+  }) {
     if (_taskScope.closed ||
         !identical(session, _btrPlayback) ||
         !_seekIntent.playRequested) {
@@ -224,6 +227,10 @@ extension _BtrPlayerIntegration on PlPlayerController {
     final playRevision = _seekIntent.revision;
     _retryTimer = Timer(const Duration(seconds: 3), () {
       _retryTimer = null;
+      final proxyOnly =
+          !recoverSeek &&
+          !session.readRecovery.failed &&
+          !session.readRecovery.abnormalCompleted;
       if (!_taskScope.closed &&
           _seekIntent.playRequested &&
           _seekIntent.isCurrent(playRevision) &&
@@ -235,18 +242,25 @@ extension _BtrPlayerIntegration on PlPlayerController {
               ? _seekIntent.pendingTarget != null &&
                     (session.readRecovery.failed ||
                         session.transport?.currentSeekHasLocalFailure == true)
-              : session.readRecovery.abnormalCompleted ||
+              : (proxyOnly && interrupted?.call() == true) ||
+                    session.readRecovery.abnormalCompleted ||
                     (session.readRecovery.failed &&
                         (isBuffering.value ||
                             (session.readRecovery.hasPlayed &&
                                 _videoPlayerController?.state.playing ==
                                     false))))) {
-        _reopenPlayer(recoverSeek ? .seekRead : .read);
+        _reopenPlayer(
+          recoverSeek ? .seekRead : .read,
+          interrupted: proxyOnly ? interrupted : null,
+        );
       }
     });
   }
 
-  Future<void>? _reopenPlayer(PlayerReopenCause cause) {
+  Future<void>? _reopenPlayer(
+    PlayerReopenCause cause, {
+    bool Function()? interrupted,
+  }) {
     final frozenFrame = cause is FrozenVideoFrame ? cause : null;
     final automatic = cause != .user;
     final recoverSeek = cause == .seekRead;
@@ -294,7 +308,8 @@ extension _BtrPlayerIntegration on PlPlayerController {
           .runCurrent((isCurrent) async {
             if (!isCurrent() ||
                 _taskScope.closed ||
-                !identical(ctr, _videoPlayerController)) {
+                !identical(ctr, _videoPlayerController) ||
+                interrupted?.call() == false) {
               return;
             }
             // A queued retry must not unload a newer seek's current stream.
@@ -509,14 +524,32 @@ extension _BtrPlayerIntegration on PlPlayerController {
     )) {
       session.metrics.event('player-recovery-rearmed');
     }
+    bool dry() =>
+        player.state.buffering &&
+        (session.metrics.bufferAheadSeconds ?? double.infinity) <= 0.5;
     // A classified native read error can arrive while open/reopen owns the
     // source queue. Reconsider that latched evidence after opening finishes;
     // no second native error or proxy failure is required to arm the timer.
-    if (eligible &&
-        session.readRecovery.failed &&
-        (waiting || _seekIntent.pendingTarget != null) &&
-        !_btrRecovery.spent) {
-      _scheduleBtrReadRecovery(session);
+    if (eligible && !_btrRecovery.spent && _retryTimer?.isActive != true) {
+      if (session.readRecovery.failed &&
+          (waiting || _seekIntent.pendingTarget != null)) {
+        _scheduleBtrReadRecovery(session);
+      } else if (midFilm && dry()) {
+        // A closed, exhausted GET is direct evidence. Use the existing
+        // recovery timer, but leave an in-flight native reconnect alone.
+        final lost = session.transport!.interruptedRead;
+        if (lost != null) {
+          session.metrics.event('player-read-interrupted', {
+            'track': lost.$1,
+            'request': lost.$2,
+          });
+          _scheduleBtrReadRecovery(
+            session,
+            interrupted: () =>
+                dry() && session.transport?.interruptedRead == lost,
+          );
+        }
+      }
     }
     if (!session.readRecovery.observeStall(
       now: now,
@@ -530,11 +563,7 @@ extension _BtrPlayerIntegration on PlPlayerController {
           player.state.completed &&
           anchor == session.readRecovery.resumePosition,
       unexpectedPause: unexpectedPause,
-      emptyCache:
-          midFilm &&
-          player.state.buffering &&
-          session.metrics.bufferAheadSeconds != null &&
-          session.metrics.bufferAheadSeconds! <= 0.5,
+      emptyCache: midFilm && dry(),
     )) {
       return;
     }
