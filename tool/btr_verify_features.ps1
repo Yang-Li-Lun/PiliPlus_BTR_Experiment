@@ -58,6 +58,7 @@ $checks = @{
     'lib/services/btr/proxy_capacity.dart'=@('activeLimit = 4;', 'responseLimit = 8;')
     'lib/plugin/pl_player/view/view.dart'=@('BtrMonitor', 'previewSeek\(', 'btrPlaybackIntentRevision')
     'lib/services/audio_handler.dart'=@('onTaskRemoved', 'PlaybackTaskScope.closeAll')
+    'lib/pages/audio/base_controller.dart'=@('PlaybackTaskScope', 'beginPlayback\(', '_taskScope.acquire', 'disposePlaybackPlayer', '_taskScope.close')
     'lib/services/playback_task_scope.dart'=@('class PlaybackTaskScope', 'closeAll')
     'lib/services/player_disposal.dart'=@('disposePlaybackPlayer')
     'android/app/src/main/kotlin/com/example/piliplus/MainActivity.kt'=@('AudioServicePlugin.getFlutterEngine', 'FlutterActivity', 'BtrDiagnosticsExport')

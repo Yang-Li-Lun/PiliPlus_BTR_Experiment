@@ -25,7 +25,7 @@ $flutterPatches = @('modal_barrier','text_selection','mouse_cursor','image_anim'
  'layout_builder','navigation_drawer','popup_menu','fab','null_safety_for_selectable_region',
  'selectable_region','editable_text','text_field','scroll_position','scrollable',
  'scrollable_gesture','draggable_scrollable_sheet','scaffold','text','text_painter',
- 'sliver','refresh_indicator','double_tap_gesture','media_query','bottom_sheet_android','scroll_view','navigator')
+ 'sliver','double_tap_gesture','media_query','hero','bottom_sheet_android','scroll_view','navigator')
 foreach ($name in $flutterPatches) {
   $patch = Join-Path $repo "lib/scripts/$name.patch"
   & git -C $sdk apply --reverse --check $patch 2>$null
@@ -48,7 +48,7 @@ if (!$material.FullName.StartsWith($cache + [IO.Path]::DirectorySeparatorChar, [
 # No index/ref operation is performed against the private SDK's Git metadata.
 $materialGit = @('-C', $material.FullName, "--git-dir=$sdk/.git", "--work-tree=$($material.FullName)")
 foreach ($name in @('modal_barrier_material','navigation_drawer','popup_menu','fab',
- 'text_field','scaffold','refresh_indicator','tabs','bottom_sheet_android')) {
+ 'text_field','scaffold','tabs','hero_controller','bottom_sheet_android')) {
   $patch = Join-Path $repo "lib/scripts/material/$name.patch"
   & git @materialGit apply --reverse --check $patch 2>$null
   if ($LASTEXITCODE -eq 0) { continue }
