@@ -10,7 +10,7 @@
 - 設定入口：設定 → 播放設定 → **BTR 功能設定**；播放中也可從播放器「更多設定」→ **BTR 功能設定與監控** 進入。
 - 僅提供「原始 PiliPlus」與「BTR 整合加速（預設）」。保留原模式設定鍵，舊 `threaded`／`switcher` 會遷移為 `combined`；`original` 不變。
 - 新設定存於既有 Hive setting box 的 `btrSettingsV2`，不讀寫其他帳號或設定內容。自動線程保留 8→12→16；手動提供 4／8／16／32／64／128。手動值會作用於共用傳輸排程，但目前 Android 資源硬上限仍是 16，並保留每軌 4 MiB 有序視窗、音訊保留容量、Hedge 預算及 CDN 拒絕退讓。32／64／128 不代表可突破 16 個上游連線。
-- CDN 偏好可選自動、ALI-OV、ALI、COS，只調整既有合格候選順序；保留驗證、競速與失敗備援，不增加任意來源或跨 CDN 分段拼接。
+- CDN 偏好可選自動、COSOV、ALIB、TF-TX、ESTGOSS、TF-HW、COS，另保留 ALI-OV、ALI 手動選項。保留驗證、競速與失敗備援，不增加任意來源或跨 CDN 分段拼接。
 - 每次播放固定一份傳輸設定；模式、線程與 CDN 變更在重新開啟影片／切換畫質時套用。監控、詳細資訊、錯誤與事件顯示偏好可即時變更。
 - 播放畫面的小型監控使用 IgnorePointer，不攔截手勢。完整監控顯示總／分軌活動請求、設定／實際／資源上限、排隊、實收與有效交付速率、實際 CDN／選源／失敗、緩衝／播放／時間線、失敗／重試／Hedge／取消／續傳及累計交付量。詳細資訊與事件預設收合，JSON 僅在點擊複製時產生。
 - 監控每秒刷新小範圍 UI；關閉後移除 UI 計時器，不增設網路探測或 mpv 輪詢。每軌速率以 250 ms 有界 bucket 計算五秒平均。實收只計已讀 HTTP body（含 probe／Hedge／重試），不含協定開銷；有效交付為 loopback socket 交付，並非解碼量。原始模式、不適用軌道及未知數值保持 null／「未取得」。
@@ -76,7 +76,7 @@ BTR 附件不是單一通用下載器：
 4. Live 是獨立、預設關閉的 fMP4/HLS 整段抓取：急迫/普通/預取 Hedge、短 TTL segment cache、有限預取與猜測下一段，並非 VOD byte-range 拼接。
 5. DOM、頁面 hook、品質切換橋接、通知與面板不是 Android 傳輸的可直接移植部分。
 
-Switcher 的有效行為是先選 ALI-OV、提供 ALI/COS 與合格原始備援、過濾 MCDN/P2P、保留 Dolby/FLAC 音訊結構。瀏覽器的遞迴 API 改寫與攔截不移植；Android 僅在既有 DASH 畫質/音質選定後處理該 representation 的 URL 集合。
+Android 保留 Switcher 的合格原始備援、MCDN/P2P 過濾與 Dolby/FLAC 音訊結構，採用下列 BTR 節點順序。瀏覽器的遞迴 API 改寫與攔截不移植；Android 僅在既有 DASH 畫質/音質選定後處理該 representation 的 URL 集合。
 
 ## 目前兩種模式
 
@@ -85,9 +85,9 @@ Switcher 的有效行為是先選 ALI-OV、提供 ALI/COS 與合格原始備援�
 | 模式 | 選源 | 傳輸 |
 |---|---|---|
 | 原始 PiliPlus | 上游原有 VideoUtils / 使用者 CDN 設定 | 原生 media_kit/mpv，完全繞過實驗代理 |
-| BTR 整合加速（預設） | ALI-OV、ALI、COS、合格原始備援；可調整合格 CDN 偏好 | 選源驗證後套用同來源 BTR 多 Range、動態分段、Hedge／續傳 |
+| BTR 整合加速（預設） | COSOV、ALIB、TF-TX、ESTGOSS、TF-HW、COS、合格原始備援；可調整合格 CDN 偏好 | 選源驗證後套用同來源 BTR 多 Range、動態分段、Hedge／續傳 |
 
-整合模式先做有限的 64 KiB Range 選源驗證。自動優選下 ALI-OV 有 120/300 ms 的先行機會，但無法回傳合法內容時不強制使用；設定 CDN 偏好時將偏好來源排在首位，保留相同驗證與備援。URL 只改寫一次；影片與音訊分別持有候選池、來源身分、有序視窗及取消狀態，共用連線預算。
+整合模式先做有限的 64 KiB Range 選源驗證。自動優選先由 COSOV、ALIB、TF-TX 競速，整組失敗後再試 ESTGOSS、TF-HW、COS，最後嘗試合格原始網址。手動偏好來源排在首位，保留其他自動候選與相同的驗證及備援機制。URL 只改寫一次；影片與音訊分別持有候選池、來源身分、有序視窗及取消狀態，共用連線預算。
 
 ## 已移植與明確差異
 

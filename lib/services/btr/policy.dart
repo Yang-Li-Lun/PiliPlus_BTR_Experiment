@@ -26,11 +26,20 @@ class BtrTrackSpec {
 /// Fresh implementation from the supplied Switcher's *behavior*, not its code.
 /// No arbitrary host, IP, userinfo, redirect or peer-CDN signed URL forwarding.
 class BtrSourcePolicy {
-  static const preferred = 'upos-sz-mirroraliov.bilivideo.com';
-  static const switcherHosts = [
+  static const preferred = 'upos-sz-mirrorcosov.bilivideo.com';
+  static const automaticHosts = [
     preferred,
-    'upos-sz-mirrorali.bilivideo.com',
+    'upos-sz-mirroralib.bilivideo.com',
+    'upos-tf-all-tx.bilivideo.com',
+    'upos-sz-estgoss.bilivideo.com',
+    'upos-tf-all-hw.bilivideo.com',
     'upos-sz-mirrorcos.bilivideo.com',
+  ];
+  static const switcherHosts = [
+    ...automaticHosts,
+    // Preserve existing manual choices without adding them to automatic races.
+    'upos-sz-mirroraliov.bilivideo.com',
+    'upos-sz-mirrorali.bilivideo.com',
   ];
   // Attachment 2026.10.8.1 mainland resolver, bounded to eight candidates.
   static const btrHosts = [
@@ -87,11 +96,10 @@ class BtrSourcePolicy {
       (u) => !u.host.endsWith('.akamaized.net'),
       orElse: () => originals.first,
     );
-    // A preference only reorders the existing admissible pool. It cannot add a
-    // host, bypass eligibility, or authorize cross-origin composition.
+    // Only a supported manual preference may precede the automatic pool.
     final hosts = [
       if (switcherHosts.contains(preferredHost)) preferredHost!,
-      ...switcherHosts.where((h) => h != preferredHost),
+      ...automaticHosts.where((h) => h != preferredHost),
     ];
     final synthetic = hosts.map((h) => donor.replace(host: h, port: 443));
     // Selection happens once here; no subsequent VideoUtils URL rewrite.

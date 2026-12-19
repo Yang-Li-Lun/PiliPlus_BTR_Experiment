@@ -332,6 +332,27 @@ void main() {
     },
   );
 
+  for (final rejected in [3, 6]) {
+    test('discovery advances after $rejected rejected CDN candidates', () async {
+      final blocked = BtrSourcePolicy.automaticHosts.take(rejected).toSet();
+      cdn.handler = (r, range, n) async {
+        if (!blocked.contains(r.uri.pathSegments.first)) return false;
+        r.response.statusCode = 403;
+        await r.response.close();
+        return true;
+      };
+      await start();
+      expect(await fetchLocal(urls['video']!), orderedEquals(data));
+      final host = transport.tracks['video']!.sample!.identity.uri.host;
+      if (rejected == 3) {
+        expect(BtrSourcePolicy.automaticHosts.skip(3), contains(host));
+      } else {
+        expect(host, 'origin.bilivideo.com');
+      }
+      expect(metrics.discoveryFailures, rejected);
+    });
+  }
+
   test(
     'seek with client disconnect cancels old work and new offset is exact',
     () async {

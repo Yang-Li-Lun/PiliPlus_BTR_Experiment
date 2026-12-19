@@ -40,10 +40,27 @@ void main() {
       );
       for (final mode in [BtrMode.combined]) {
         final sources = BtrSourcePolicy.candidates(spec, mode);
-        expect(
-          sources.map((s) => s.host).take(3),
-          BtrSourcePolicy.switcherHosts,
-        );
+        expect(sources.map((s) => s.host), [
+          'upos-sz-mirrorcosov.bilivideo.com',
+          'upos-sz-mirroralib.bilivideo.com',
+          'upos-tf-all-tx.bilivideo.com',
+          'upos-sz-estgoss.bilivideo.com',
+          'upos-tf-all-hw.bilivideo.com',
+          'upos-sz-mirrorcos.bilivideo.com',
+          'origin.bilivideo.com',
+        ]);
+        for (final host in BtrSourcePolicy.switcherHosts) {
+          final saved = const BtrSettings().copyWith(preferredCdn: host);
+          final manual = BtrSourcePolicy.candidates(
+            spec,
+            mode,
+            preferredHost: saved.preferredCdn,
+          );
+          expect(manual.map((s) => s.host), [
+            host,
+            ...sources.map((s) => s.host).where((h) => h != host),
+          ]);
+        }
         expect(sources.last.toString(), original);
         expect(
           sources.every(
