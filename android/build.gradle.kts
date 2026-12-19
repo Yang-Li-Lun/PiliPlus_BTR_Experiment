@@ -28,7 +28,7 @@ project(":media_kit_video") {
             from(rootProject.layout.projectDirectory.dir("media-kit-video"))
             into(videoSources)
         }
-        extensions.configure<com.android.build.gradle.LibraryExtension> {
+        extensions.configure<com.android.build.api.dsl.LibraryExtension> {
             sourceSets.getByName("main").java.setSrcDirs(listOf(videoSources.get().asFile))
         }
         tasks.named("preBuild").configure { dependsOn(sources) }
