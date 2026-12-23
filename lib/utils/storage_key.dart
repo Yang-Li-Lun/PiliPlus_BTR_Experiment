@@ -116,6 +116,7 @@ abstract final class SettingBoxKey {
       antiGoodsDyn = 'antiGoodsDyn',
       antiGoodsReply = 'antiGoodsReply',
       filterAiReplies = 'filterAiReplies',
+      aiReplyWords = 'aiReplyWords',
       expandDynLivePanel = 'expandDynLivePanel',
       springDescription = 'springDescription',
       enableHttp2 = 'enableHttp2',

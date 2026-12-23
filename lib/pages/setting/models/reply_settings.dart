@@ -71,15 +71,18 @@ List<SettingsModel> get replySettings => [
     defaultVal: false,
     onChanged: (value) => ReplyGrpc.antiGoodsReply = value,
   ),
-  SwitchModel(
-    title: useTraditionalReplyText ? '過濾 AI 評論' : '过滤 AI 评论',
-    subtitle: useTraditionalReplyText
-        ? '隱藏名稱含「肥魚」的帳號及主動 @ 這些帳號的留言'
-        : '隐藏名称含“肥鱼”的账号及主动 @ 这些账号的评论',
-    leading: const Icon(Icons.smart_toy_outlined),
-    setKey: SettingBoxKey.filterAiReplies,
-    defaultVal: true,
-    onChanged: (value) => ReplyGrpc.filterAiReplies = value,
+  SplitModel(
+    normalModel: NormalModel.split(
+      title: useTraditionalReplyText ? '過濾 AI 評論' : '过滤 AI 评论',
+      subtitle: useTraditionalReplyText ? '點此編輯過濾詞，自動比對繁簡' : '点击编辑过滤词，自动匹配繁简',
+      leading: const Icon(Icons.smart_toy_outlined),
+    ),
+    switchModel: SwitchModel.split(
+      setKey: SettingBoxKey.filterAiReplies,
+      defaultVal: true,
+      onChanged: (value) => ReplyGrpc.filterAiReplies = value,
+      onTap: _editAiReplyWords,
+    ),
   ),
   const NormalModel(
     title: '屏蔽评论@数量',
@@ -147,6 +150,63 @@ List<SettingsModel> get replySettings => [
         .whenComplete(setState),
   ),
 ];
+
+Future<void> _editAiReplyWords(BuildContext context) async {
+  final traditional = useTraditionalReplyText;
+  var draft = ReplyGrpc.aiWords.textValue;
+  Key fieldKey = UniqueKey();
+  final result = await showDialog<String>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, update) => AlertDialog(
+        scrollable: true,
+        title: Text(traditional ? 'AI 評論過濾詞' : 'AI 评论过滤词'),
+        content: TextFormField(
+          key: fieldKey,
+          initialValue: draft,
+          minLines: 3,
+          maxLines: 9,
+          keyboardType: TextInputType.multiline,
+          textInputAction: TextInputAction.newline,
+          onChanged: (text) => draft = text,
+          decoration: InputDecoration(
+            labelText: traditional ? '每行一詞' : '每行一词',
+            helperText: traditional
+                ? '清空後仍過濾肥魚帳號及主動 @ 它們的留言'
+                : '清空后仍过滤肥鱼账号及主动 @ 它们的评论',
+            helperMaxLines: 3,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => update(() {
+              draft = defaultAiReplyWords;
+              fieldKey = UniqueKey();
+            }),
+            child: Text(traditional ? '還原預設' : '恢复默认'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, draft),
+            child: Text(traditional ? '儲存' : '保存'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (result == null) return;
+  final words = AiReplyWords(result);
+  try {
+    await GStorage.setting.put(SettingBoxKey.aiReplyWords, words.textValue);
+    ReplyGrpc.aiWords = words;
+    SmartDialog.showToast(traditional ? '已儲存，重新整理評論後生效' : '已保存，刷新评论后生效');
+  } catch (_) {
+    SmartDialog.showToast(traditional ? '過濾詞儲存失敗' : '过滤词保存失败');
+  }
+}
 
 void _showReplyLengthDialog(BuildContext context, VoidCallback setState) {
   String replyLengthLimit = ReplyItemGrpc.replyLengthLimit.toString();

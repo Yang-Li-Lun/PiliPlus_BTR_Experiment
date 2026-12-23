@@ -12,6 +12,7 @@ import 'package:fixnum/fixnum.dart';
 abstract final class ReplyGrpc {
   static bool antiGoodsReply = Pref.antiGoodsReply;
   static bool filterAiReplies = Pref.filterAiReplies;
+  static var aiWords = AiReplyWords(Pref.aiReplyWords ?? defaultAiReplyWords);
   static var blockAtOnlyReply = Pref.blockAtOnlyReply;
   static var blockReplyAtCount = Pref.blockReplyAtCount;
   static RegExp replyRegExp = RegExp(
@@ -100,7 +101,7 @@ abstract final class ReplyGrpc {
 
   static bool needRemoveGrpc(ReplyInfo reply, AiReplyCounter counter) {
     return GlobalData().blackMids.contains(reply.mid.toInt()) ||
-        (filterAiReplies && counter.matches(reply)) ||
+        (filterAiReplies && counter.matches(reply, aiWords)) ||
         _blockReplyAtCount(reply) ||
         _blockAtOnlyReply(reply) ||
         (antiGoodsReply && _needRemoveGoodGrpc(reply)) ||
@@ -194,7 +195,7 @@ abstract final class ReplyGrpc {
     );
     if (filterAiReplies &&
         res is Success<DetailListReply> &&
-        counter.matches(res.response.root)) {
+        counter.matches(res.response.root, aiWords)) {
       return Error(useTraditionalReplyText ? '已過濾 AI 評論' : '已过滤 AI 评论');
     }
     res.dataOrNull?.root.replies.removeWhere((item) {

@@ -1,6 +1,7 @@
 import 'dart:io' show Platform;
 
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
+import 'package:PiliPlus/utils/opencc_characters.dart' show foldChinese;
 import 'package:fixnum/fixnum.dart' show Int64;
 
 final useTraditionalReplyText = RegExp(
@@ -8,13 +9,36 @@ final useTraditionalReplyText = RegExp(
   caseSensitive: false,
 ).hasMatch(Platform.localeName);
 
+const defaultAiReplyWords = '大肥魚\n肥魚\n鯨魚\n大肥鯨\n鯨魚娘\n本鯨\n本魚\n本肥魚\n主人';
+
+class AiReplyWords {
+  AiReplyWords(String text) {
+    final unique = <String, String>{};
+    for (final line in text.split('\n')) {
+      final word = line.trim();
+      if (word.isNotEmpty) unique.putIfAbsent(foldChinese(word), () => word);
+    }
+    textValue = unique.values.join('\n');
+    _terms = unique.keys.toList(growable: false);
+  }
+
+  late final String textValue;
+  late final List<String> _terms;
+
+  bool matches(String message) {
+    if (message.isEmpty || _terms.isEmpty) return false;
+    final folded = foldChinese(message);
+    return _terms.any(folded.contains);
+  }
+}
+
 class AiReplyCounter {
   AiReplyCounter(this.onChanged);
   final void Function(int) onChanged;
   final _ids = <Int64>{};
 
-  bool matches(ReplyInfo reply) {
-    if (!isAiReply(reply)) return false;
+  bool matches(ReplyInfo reply, AiReplyWords words) {
+    if (!isAiReply(reply, words)) return false;
     if (_ids.add(reply.id)) onChanged(_ids.length);
     return true;
   }
@@ -36,9 +60,11 @@ final _emailChar = RegExp(r'[\w.+-]');
 final _nameChar = RegExp(r'[\w\u3400-\u9fff-]');
 final _replyPrefix = RegExp(r'^\s*回[复覆復]\s*@[^:：\n]{1,40}[:：]\s*');
 
-bool isAiReply(ReplyInfo reply) {
+bool isAiReply(ReplyInfo reply, AiReplyWords words) {
   if (_fishName.hasMatch(reply.member.name)) return true;
   final content = reply.content;
+  // The cup rules inspect the full text. Only the separate @ rule skips quotes.
+  if (words.matches(content.message)) return true;
   if (content.atNameToMid.isEmpty) return false;
   final body = content.message.replaceFirst(_replyPrefix, '');
   for (final name in content.atNameToMid.keys) {

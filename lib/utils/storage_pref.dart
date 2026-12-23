@@ -533,6 +533,8 @@ abstract final class Pref {
   static bool get antiGoodsDyn =>
       _setting.get(SettingBoxKey.antiGoodsDyn, defaultValue: false);
 
+  static String? get aiReplyWords => _setting.get(SettingBoxKey.aiReplyWords);
+
   static bool get filterAiReplies =>
       _setting.get(SettingBoxKey.filterAiReplies, defaultValue: true);
 
