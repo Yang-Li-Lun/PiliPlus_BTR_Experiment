@@ -61,7 +61,8 @@ final _nameChar = RegExp(r'[\w\u3400-\u9fff-]');
 final _replyPrefix = RegExp(r'^\s*回[复覆復]\s*@[^:：\n]{1,40}[:：]\s*');
 
 bool isAiReply(ReplyInfo reply, AiReplyWords words) {
-  if (_fishName.hasMatch(reply.member.name)) return true;
+  final author = reply.member.name;
+  if (_fishName.hasMatch(author) || words.matches(author)) return true;
   final content = reply.content;
   // The cup rules inspect the full text. Only the separate @ rule skips quotes.
   if (words.matches(content.message)) return true;

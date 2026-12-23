@@ -51,7 +51,9 @@ void main() {
       check(matches(word.replaceAll('鯨', '鲸').replaceAll('魚', '鱼')));
     }
     check(matches('鯨鱼'));
-    check(!matches('魚、鲸：「正常留言」', author: '鯨魚娘'));
+    check(!matches('魚、鲸：「正常留言」', author: '小鯨'));
+    check(matches('早安', author: '鲸鱼娘'));
+    check(!matches('早安', author: '鯨魚娘', words: empty));
     check(matches('回復 @大肥魚: 謝謝', mention: '大肥魚'));
     check(!matches('abc@大肥魚.com', mention: '大肥魚', words: empty));
     check(!matches('回復 @大肥魚: 謝謝', mention: '大肥魚', words: empty));
@@ -67,6 +69,11 @@ void main() {
     check(matches('回复 @大肥鱼 : @大肥鱼 再说一次', mention: '大肥鱼', words: empty));
     final custom = AiReplyWords(' 機器人 \r\n机器人\n测试\nA.*B\n\n');
     check(custom.textValue == '機器人\n测试\nA.*B');
+    check(matches('你好', author: '小机器人助手', words: custom));
+    check(matches('', author: '測試帳號', words: custom));
+    check(matches('早安', author: '測试員', words: custom));
+    check(!matches('早安', author: '機器人', words: empty));
+    check(!matches('早安', author: '普通用戶', words: custom));
     check(matches('机器人', words: custom));
     check(matches('測試', words: custom));
     check(matches('a.*b', words: custom));
@@ -95,6 +102,7 @@ void main() {
     counter.matches(
       ReplyInfo(
         id: Int64(3),
+        member: Member(name: '鲸鱼娘'),
         content: Content(message: '主人'),
       ),
       defaults,

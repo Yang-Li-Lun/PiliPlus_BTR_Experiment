@@ -74,7 +74,9 @@ List<SettingsModel> get replySettings => [
   SplitModel(
     normalModel: NormalModel.split(
       title: useTraditionalReplyText ? '過濾 AI 評論' : '过滤 AI 评论',
-      subtitle: useTraditionalReplyText ? '點此編輯過濾詞，自動比對繁簡' : '点击编辑过滤词，自动匹配繁简',
+      subtitle: useTraditionalReplyText
+          ? '點此編輯過濾詞，繁簡比對帳號名稱與留言'
+          : '点击编辑过滤词，繁简匹配账号名称和评论',
       leading: const Icon(Icons.smart_toy_outlined),
     ),
     switchModel: SwitchModel.split(
