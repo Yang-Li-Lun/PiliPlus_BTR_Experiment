@@ -7,6 +7,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
+. "$PSScriptRoot/btr_contracts.ps1"
+Assert-BtrBuild (Get-Content -LiteralPath "$repo/android/app/build.gradle.kts" -Raw)
 $env:PUB_CACHE = Join-Path $repo '.toolchain/pub-cache'
 $env:GRADLE_USER_HOME = Join-Path $repo '.toolchain/gradle-home'
 $env:ANDROID_USER_HOME = Join-Path $repo '.toolchain/android-user'

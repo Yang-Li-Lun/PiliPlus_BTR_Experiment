@@ -43,7 +43,12 @@ Write-Output 'Fixture hook present'
 Commit $owner 'BTR tooling'
 $source = @(G $owner @('rev-parse', 'HEAD'))[0]
 G $owner @('branch', 'codex/btr-development') | Out-Null
-$script = Join-Path $PSScriptRoot 'btr_sync_upstream.ps1'
+# Substitute only the disposable upstream in a private copy of the tooling.
+$script = Join-Path $scratch 'btr_sync_upstream.ps1'
+Copy-Item "$PSScriptRoot/btr_sync_upstream.ps1" $script
+(Get-Content "$PSScriptRoot/btr_contracts.ps1" -Raw).Replace(
+    'https://github.com/bggRGjQaUbCoE/PiliPlus.git', $remote.Replace("'", "''")
+) | Set-Content "$scratch/btr_contracts.ps1"
 $plan = & $script -RepositoryRoot $owner -PlanOnly
 Assert ($plan.sourceCommit -eq $source -and $plan.acceptedCommit -eq $base -and $plan.stableCommit -eq $base) 'branch-only clone uses development with historical baselines'
 Assert (!(Test-Path (Join-Path $owner 'evidence'))) 'plan does not create sync artifacts'

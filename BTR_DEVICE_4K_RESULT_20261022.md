@@ -6,7 +6,7 @@
 
 ## 來源與測試範圍
 
-- 裝置：唯一核對的 POCO M2012K11AG，ADB serial `4138ece6`。所有指令指定序號及 DEV 套件 `com.example.piliplus.btr.experiment.dev`；SM-T720 未被操作。
+- 裝置：唯一核對的 POCO M2012K11AG，ADB serial `[redacted]`。所有指令指定序號及 DEV 套件 `com.example.piliplus.btr.experiment.dev`；SM-T720 未被操作。
 - 對照 APK：`device-baseline-20261022-01`，診斷來源 `4f787fcde2f212c067df27b6246ebd57aed23f29`，播放核心與候選 08 `5b7e242f5e50d9fa8ca0de85bc4b7e6016899b9a` 相同。SHA-256：`391561bd31dfc5d7abfe16e87d97e3321fdaa7168a8ef7ff034ca22b1cbb2ced`。
 - 原始模式是同一 APK 內完全繞過 BTR 的原始 PiliPlus 路徑；沒有操作或安裝另一個 App。
 - 修正分支：`codex/btr-seek-fairness-20261022-01`；來源 commit `ed8a5bf4942945ade0990dd3bab95c6e37a0ffe3`。獨立候選工作樹仍位於 `.btr-wt/dv-1022-01`；原診斷分支與 APK 保留。

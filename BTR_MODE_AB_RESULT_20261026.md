@@ -4,7 +4,7 @@ APK 實作來源仍為 `4a806ca3b9dd63dac1508d8aa6f7b25dace1a576`，Build ID `se
 
 ## 條件與資料範圍
 
-指定 POCO M2012K11AG／序號 4138ece6、DEV 套件、BV1kUpsedE4R、4K HEVC、192K 音訊、1.0X。裝置離線時 guard 在任何輸入前停止，使用者重新連線後才恢復。未操作 SM-T720，未重試被工具拒絕的開片指令；影片由使用者手動開啟。
+指定 POCO M2012K11AG／序號 [redacted]、DEV 套件、BV1kUpsedE4R、4K HEVC、192K 音訊、1.0X。裝置離線時 guard 在任何輸入前停止，使用者重新連線後才恢復。未操作 SM-T720，未重試被工具拒絕的開片指令；影片由使用者手動開啟。
 
 新證據目錄為 `evidence/mode-ab-20261026-01/`，不要與先前 `evidence/seek-capacity-device-20261023-01/` 的同名 B1／B2 混用。每份原始 JSON 均透過 App 匯出，裝置／本機 SHA-256 相符。
 

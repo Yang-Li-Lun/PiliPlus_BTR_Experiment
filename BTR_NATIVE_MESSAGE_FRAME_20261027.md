@@ -22,7 +22,7 @@ mpv [hwdec_aimagereader.c](https://github.com/mpv-player/mpv/blob/v0.41.0/video/
 
 程式提交 f39804c91108dc02c8976bcddebe8b1f3e998a98，Build ID native-message-frame-20261027-01。ARM64 DEV 建置 89.6 秒成功，APK SHA-256 38ee72a83f62a710f75be2e4aa942387762ddf479c815c736a45cbdeb1850e1c。DEV 包名、原簽章、權限、AOT Build ID 已核對，libmpv／libflutter 與前版相同；install -r 成功，手機 base.apk 雜湊相同，未清除資料。
 
-唯一確認 POCO M2012K11AG／4138ece6，僅 DEV 套件。F1 在同一次有界操作中開片、關閉實際出現的更新提示、重新確認指定 BV／播放中／緩衝 50.3 秒、三次快速 Seek、取樣及正常返回關閉。三次實際目標 809872／3099524／1912297 ms，間隔約 1.39 秒；session 33.078 秒，開片至關閉壁鐘 38.351 秒。沒有跨模型回合持續播放、長測或額外壓力測試。
+唯一確認 POCO M2012K11AG／[redacted]，僅 DEV 套件。F1 在同一次有界操作中開片、關閉實際出現的更新提示、重新確認指定 BV／播放中／緩衝 50.3 秒、三次快速 Seek、取樣及正常返回關閉。三次實際目標 809872／3099524／1912297 ms，間隔約 1.39 秒；session 33.078 秒，開片至關閉壁鐘 38.351 秒。沒有跨模型回合持續播放、長測或額外壓力測試。
 
 最後 Seek 時間軸恢復指標 1782 ms，seekPending=false。playerErrors／額外緩衝／容量 503／requestFailures／terminalFailures 均零。一次 seek-capacity 重開後八筆 GET 有 released／player-stopped 紀錄，原生 unload 24545 ms，回應釋放 24661–24662 ms。consumerValidity 仍 unobservable，不能把 HTTP 本身當成消費者已失效的直接證明。關閉後代理與上游及每軌保留歸零；8／4／16 限制不變，實測執行槽峰值 4、上游峰值 12。一般事件未丟棄，lifecycle 丟棄八筆，不能宣稱完整 GET 歷史。
 

@@ -2,7 +2,7 @@
 
 ## 結果
 
-APK 來源 f33097956ce5d8a45531bdb435e33aaecea91072，Build ID local-write-idle-20261026-01，在指定 POCO M2012K11AG（4138ece6）、DEV 套件 com.example.piliplus.btr.experiment.dev 完成正常播放、三次快速 Seek、一般間隔 Seek 短測。三組均為零容量 503、零 playerErrors、零額外緩衝。這是有條件的 DEV 改善候選，尚未通過整體穩定性驗收，不提升穩定基準 788faa8。
+APK 來源 f33097956ce5d8a45531bdb435e33aaecea91072，Build ID local-write-idle-20261026-01，在指定 POCO M2012K11AG（[redacted]）、DEV 套件 com.example.piliplus.btr.experiment.dev 完成正常播放、三次快速 Seek、一般間隔 Seek 短測。三組均為零容量 503、零 playerErrors、零額外緩衝。這是有條件的 DEV 改善候選，尚未通過整體穩定性驗收，不提升穩定基準 788faa8。
 
 保留 8 回應／4 執行槽／16 上游資源限制、Range／來源驗證／完整性保護。沒有調整 CDN 策略、下載線程或使用者 native 緩衝設定。本輪無原始模式的同時段 A/B，不宣稱相對原始 PiliPlus 的新版效能提升。
 

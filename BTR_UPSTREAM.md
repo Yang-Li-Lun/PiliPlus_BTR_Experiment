@@ -76,7 +76,7 @@ pwsh -NoProfile -File .\tool\btr_build.ps1 -AndroidSdk <SDK> -JavaHome <JDK> -De
 ~~~
 
 DeviceTest 僅啟用 55fd 既有 DEV 診斷編譯旗標，不操作裝置。
-只有實際遇到 loopback/PipeImpl/UnixDomainSockets/Invalid argument: connect，才以 -ShortIpcPath 重試並另存日誌。
+僅遇 Unable to establish loopback connection、PipeImpl、UnixDomainSockets 或 Invalid argument: connect 時，先用 -ShortIpcPath 依專案位置設定短路徑 jdk.net.unixdomain.tmpdir，重試並另存日誌。不先改 TEMP/TMP、Android 原始碼、依賴、hosts 或 JDK。
 不改 TEMP/TMP、hosts、Android source 或 JDK。cnativeapi/MSVC 阻擋留失敗日誌，不記 PASS。
 用 aapt dump badging、apksigner verify --print-certs 核對 DEV applicationId、ARM64、既有 certificate。
 交付至候選 build/btr-candidates/<RunId>/，記錄 SHA-256、大小、build/source/upstream SHA；不覆寫舊 APK。

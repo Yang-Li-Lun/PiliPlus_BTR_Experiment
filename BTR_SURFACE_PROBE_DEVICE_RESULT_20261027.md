@@ -1,6 +1,6 @@
 # Surface 診斷候選實機結果
 
-實測於台北時間 2026-10-26 23:54／23:58，報告整理於 10-27。APK 來源 0489aa468a9b9afae657cd137b863d010ecc385e，Build ID surface-probe-20261026-01，手機 POCO M2012K11AG／4138ece6，僅 DEV 套件 com.example.piliplus.btr.experiment.dev。這是 f33097956 播放行為的診斷候選，不是新的效能修正。
+實測於台北時間 2026-10-26 23:54／23:58，報告整理於 10-27。APK 來源 0489aa468a9b9afae657cd137b863d010ecc385e，Build ID surface-probe-20261026-01，手機 POCO M2012K11AG／[redacted]，僅 DEV 套件 com.example.piliplus.btr.experiment.dev。這是 f33097956 播放行為的診斷候選，不是新的效能修正。
 
 ## 量測
 

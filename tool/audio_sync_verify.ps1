@@ -21,9 +21,8 @@ foreach ($file in $checks.Keys) {
         if ($content -notmatch $pattern) { throw "Audio Sync structural check failed: $file / $pattern" }
     }
 }
-Get-ChildItem -LiteralPath (Join-Path $repo 'lib/services/audio_sync') -Filter '*.dart' | ForEach-Object {
-    if ((Get-Content -LiteralPath $_.FullName -Raw) -match "package:PiliPlus/services/btr/") {
-        throw "Audio Sync must not depend on BTR: $($_.Name)"
-    }
+. "$PSScriptRoot/btr_contracts.ps1"
+Get-ChildItem -LiteralPath (Join-Path $repo 'lib/services/audio_sync') -Recurse -File -Filter '*.dart' | ForEach-Object {
+    Assert-AudioBoundary (Get-Content -LiteralPath $_.FullName -Raw)
 }
 Write-Output 'Audio Sync structural checks PASS; run tool/audio_sync_test.ps1 and review lifecycle wiring after upstream merges.'

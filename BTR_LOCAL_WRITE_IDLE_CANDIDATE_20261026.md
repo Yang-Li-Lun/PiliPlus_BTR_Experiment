@@ -21,7 +21,7 @@ Snapshot 新增 localWriteIdleTimeoutMs，供實機核對實際採用值。沒�
 
 ## 實機待驗收與限制
 
-來源 f33097956ce5d8a45531bdb435e33aaecea91072 的 ARM64 DEV APK 已建置並安裝至唯一識別的 POCO M2012K11AG（4138ece6），Build ID local-write-idle-20261026-01。包名 com.example.piliplus.btr.experiment.dev、既有 DEV 簽章與權限均核對一致，安裝保留資料，手機 base.apk 雜湊符合交付檔。
+來源 f33097956ce5d8a45531bdb435e33aaecea91072 的 ARM64 DEV APK 已建置並安裝至唯一識別的 POCO M2012K11AG（[redacted]），Build ID local-write-idle-20261026-01。包名 com.example.piliplus.btr.experiment.dev、既有 DEV 簽章與權限均核對一致，安裝保留資料，手機 base.apk 雜湊符合交付檔。
 
 APK：build/btr-candidates/local-write-idle-20261026-01/PiliPlus-BTR-LocalWriteIdle-20261026-01-dev-arm64-v8a.apk。SHA-256：5202f671a9c90e3d72659c24eea5d6e46b3ed7dacb879e6c166e328b0938e866。建置、簽章及安裝證據分別見 evidence/local-write-idle-20261026-01/build.json、apk-verification.json、installed.json。
 

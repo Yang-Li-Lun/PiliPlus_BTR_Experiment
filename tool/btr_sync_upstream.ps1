@@ -33,8 +33,8 @@ function HasRef([string]$Name) {
     if ($LASTEXITCODE -gt 1) { throw "Cannot inspect ref: $Name" }
     return $LASTEXITCODE -eq 0
 }
-if ($config.acceptedSource -cne 'refs/heads/codex/btr-accepted' -or
-    $config.developmentSource -cne 'refs/heads/codex/btr-development') { throw 'Unexpected maintenance refs' }
+. "$PSScriptRoot/btr_contracts.ps1"
+Assert-BtrSource $config
 function LocalOrBaseline([string]$Name, [string]$Baseline) {
     if (HasRef $Name) { return Ref $Name }
     # A branch-only clone has the commits, without local stable/accepted refs.

@@ -9,7 +9,7 @@
 ## 版本、裝置與方法
 
 - 工作樹 `.btr-wt/cr-1023-01`；分支 `codex/btr-seek-capacity-20261023-01`。本報告之後的文件提交不改變 APK 來源。
-- 唯一指定 POCO M2012K11AG，序號 `4138ece6`。所有目標操作均指定該序號；已連線的 SM-T720 未操作。
+- 唯一指定 POCO M2012K11AG，序號 `[redacted]`。所有目標操作均指定該序號；已連線的 SM-T720 未操作。
 - 僅操作 `com.example.piliplus.btr.experiment.dev`，未清除使用者資料或修改系統安全設定。使用者手動開片後才接手，未重試先前被工具拒絕的開片指令或使用替代開片方式。
 - BV1kUpsedE4R，4K 超高清、HEVC、192K 音訊、1.0X。`final-20261026-quality-menu.png` 同時顯示上述設定。
 - 修正前對照為診斷候選 `f357ef889` 的 `cold04.json`，不是穩定基準 788faa8，也不是純原始模式。影音大小分別 6,507,038,367／45,633,327 bytes；新舊均為 ALI-OV host、single-origin-strong-etag。

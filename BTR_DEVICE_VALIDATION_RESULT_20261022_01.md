@@ -18,7 +18,7 @@
 
 ## 裝置與方法
 
-唯一操作目標為 POCO `M2012K11AG`／`alioth`，ADB serial `4138ece6`。同時連線的 `SM-T720` 未被指定操作。`device.ps1` 每次輸入前檢查裝置清單中只有這一台匹配型號，再以 `-s 4138ece6` 核對 model／brand 及前景套件；不符合即拒絕輸入。
+唯一操作目標為 POCO `M2012K11AG`／`alioth`，ADB serial `[redacted]`。同時連線的 `SM-T720` 未被指定操作。`device.ps1` 每次輸入前檢查裝置清單中只有這一台匹配型號，再以 `-s [redacted]` 核對 model／brand 及前景套件；不符合即拒絕輸入。
 
 只操作 `com.example.piliplus.btr.experiment.dev`。登入由使用者完成並明確交還操作後才測試。沒有清除資料、取得 Root、改系統安全設定或安裝其他 App。安裝採相同簽章的 `install -r`，登入狀態保留；套件 firstInstallTime 仍為 2026-10-22 17:37:17。
 

@@ -2,7 +2,7 @@
 
 來源 `7c7734d6df50b3937f1e63249aca58512d4dbbeb`，Build ID `source-stop-20261026-01`。只將舊 BTR session 的 close 移到 await native stop 之後；不含 553114375 的續播重開。未提升穩定基準或取代最佳已驗證的 4a806ca3b。
 
-指定 POCO M2012K11AG／4138ece6、DEV 套件、BV1kUpsedE4R、4K HEVC、使用者確認 1.0X。未改動 128 MB／60 秒播放器設定、CDN／線程或 8／4／16 限制。原始 JSON 匯出遠端／本機雜湊相符，證據目錄 `evidence/source-stop-20261026-01/`。
+指定 POCO M2012K11AG／[redacted]、DEV 套件、BV1kUpsedE4R、4K HEVC、使用者確認 1.0X。未改動 128 MB／60 秒播放器設定、CDN／線程或 8／4／16 限制。原始 JSON 匯出遠端／本機雜湊相符，證據目錄 `evidence/source-stop-20261026-01/`。
 
 | 組別 | 啟動時間軸 ms | 最後 Seek 恢復 ms | playerErrors | 額外緩衝 | 容量 503 |
 | --- | --- | --- | --- | --- | --- |

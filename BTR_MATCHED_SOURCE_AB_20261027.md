@@ -1,6 +1,6 @@
 # ALI-OV 同來源短時對照
 
-本次沒有修改播放程式碼、建置或安裝。沿用診斷 APK d9d308ee62cca961a6433f1b0cca8b7ee4b302c0／native-literal-probe-20261027-01。唯一確認 POCO M2012K11AG／4138ece6，DEV 套件 com.example.piliplus.btr.experiment.dev，指定影片 BV1kUpsedE4R，維持既有 4K／HEVC／1.0X 設定。
+本次沒有修改播放程式碼、建置或安裝。沿用診斷 APK d9d308ee62cca961a6433f1b0cca8b7ee4b302c0／native-literal-probe-20261027-01。唯一確認 POCO M2012K11AG／[redacted]，DEV 套件 com.example.piliplus.btr.experiment.dev，指定影片 BV1kUpsedE4R，維持既有 4K／HEVC／1.0X 設定。
 
 ## 比較條件與來源差異
 

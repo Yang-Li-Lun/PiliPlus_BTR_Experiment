@@ -47,7 +47,7 @@
 
 ## 歷史 55fd 已驗證範圍與剩餘問題
 
-指定 POCO `M2012K11AG`／序號 `4138ece6`，影片 `BV1kUpsedE4R`，4K／HEVC／1.0X：
+指定 POCO `M2012K11AG`／序號 `[redacted]`，影片 `BV1kUpsedE4R`，4K／HEVC／1.0X：
 
 | 量測 | 第一輪人工確認 | 第二輪人工確認 |
 | --- | --- | --- |

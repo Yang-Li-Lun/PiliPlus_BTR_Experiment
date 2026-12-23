@@ -10,7 +10,7 @@
 
 ## 建置與實機結果
 
-程式提交 d9d308ee62cca961a6433f1b0cca8b7ee4b302c0。ARM64 DEV 建置成功（168.6 秒），Build ID native-literal-probe-20261027-01，APK SHA-256 8742983cf33c2ef19dd50f64aa4329da14ec5e0d70b615699c20eaafc51b2a75。已核對 DEV 包名、原簽章、權限、AOT Build ID，libmpv／libflutter 與前版逐位元組相同。adb install -r 成功，手機 base.apk 雜湊相同，未清除資料；唯一確認 POCO M2012K11AG／4138ece6，未操作其他裝置。
+程式提交 d9d308ee62cca961a6433f1b0cca8b7ee4b302c0。ARM64 DEV 建置成功（168.6 秒），Build ID native-literal-probe-20261027-01，APK SHA-256 8742983cf33c2ef19dd50f64aa4329da14ec5e0d70b615699c20eaafc51b2a75。已核對 DEV 包名、原簽章、權限、AOT Build ID，libmpv／libflutter 與前版逐位元組相同。adb install -r 成功，手機 base.apk 雜湊相同，未清除資料；唯一確認 POCO M2012K11AG／[redacted]，未操作其他裝置。
 
 R2 開片後發現更新提示，關閉提示並返回結束影片，壁鐘 18,682 ms；未做 Seek，排除於快速 Seek 比較，操作紀錄保留。R3 確認指定 BV、播放中、緩衝 54.7 秒及隱藏進度條位置後才開始，三次實際目標 809,872／3,099,524／1,912,297 ms，間隔 1,376／1,401 ms。最後時間軸恢復指標 1,921 ms，seekPending=false；session 26,772 ms，開片至關閉壁鐘 32,455 ms。所有開片、健康判斷、Seek、等待、取樣、正常關閉均在同一次有界工具執行，沒有跨模型回合持續播放。
 
