@@ -36,7 +36,7 @@
 | 套件／ABI | `com.example.piliplus.btr.experiment.dev`／ARM64 |
 | APK 大小 | 24,539,943 bytes |
 | APK SHA-256 | `7045264a52354ef213332d495a81b84003466c40aedb4817ea48b10a691579cf` |
-| DEV 簽章 SHA-256 | `fc32b2cbc48673d7f110c98acfcf360bb9a0d5bc166ecfeeeb2bd33935c22264` |
+| DEV 簽章 SHA-256 | `[redacted]` |
 | 歷史穩定基準 | `788faa8abee2ff325205d89a9fa24869821685e3`（由歷史固定標籤保留） |
 
 [歷史 55fd APK](.btr-wt/sp-1026-01/build/btr-candidates/http-stop-diag-20261027-01/PiliPlus-BTR-HttpStopDiag-20261027-01-dev-arm64-v8a.apk) 是既有封存檔案，不另複製大型 APK。此版本已由上方新版取代，不再是目前推薦安裝來源。

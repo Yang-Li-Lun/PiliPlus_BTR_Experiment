@@ -1,0 +1,186 @@
+import 'dart:async';
+
+import 'package:PiliPlus/services/preview_image_cache.dart';
+import 'package:matcher/expect.dart';
+import 'package:test_api/scaffolding.dart';
+
+class ImageHandle {
+  ImageHandle(this.key);
+  final String key;
+  bool disposed = false;
+  ImageHandle clone() {
+    expect(disposed, false);
+    return ImageHandle(key);
+  }
+
+  void dispose() {
+    expect(disposed, false, reason: 'double release of $key');
+    disposed = true;
+  }
+}
+
+PreviewImageCache<ImageHandle> cache(
+  Future<ImageHandle?> Function(String) load,
+) => PreviewImageCache(
+  load: load,
+  clone: (image) => image.clone(),
+  release: (image) => image.dispose(),
+);
+
+void main() {
+  test(
+    'stalled loader bounds caller wait and never starts overlapping work',
+    () async {
+      final stalled = Completer<ImageHandle?>();
+      var calls = 0;
+      final images = PreviewImageCache<ImageHandle>(
+        load: (_) {
+          calls++;
+          return stalled.future;
+        },
+        clone: (image) => image.clone(),
+        release: (image) => image.dispose(),
+        waitLimit: const Duration(milliseconds: 10),
+      );
+      expect(await images.acquire('stalled'), isNull);
+      expect(await images.acquire('latest'), isNull);
+      expect(calls, 1);
+      images.clear();
+      final late = ImageHandle('stalled');
+      stalled.complete(late);
+      await Future<void>.delayed(Duration.zero);
+      expect(late.disposed, true);
+    },
+  );
+
+  test(
+    'LRU holds two originals; eviction/clear preserve caller handles',
+    () async {
+      final loaded = <ImageHandle>[];
+      final images = cache((key) async {
+        final image = ImageHandle(key);
+        loaded.add(image);
+        return image;
+      });
+      final a = (await images.acquire('a'))!;
+      final b = (await images.acquire('b'))!;
+      final a2 = (await images.acquire('a'))!;
+      final c = (await images.acquire('c'))!;
+      expect(loaded.length, 3);
+      expect(loaded.map((i) => i.disposed), [false, true, false]);
+      images.clear();
+      expect(loaded.every((i) => i.disposed), true);
+      for (final handle in [a, b, a2, c]) {
+        expect(handle.disposed, false);
+        handle.dispose();
+      }
+    },
+  );
+
+  test(
+    '100 rapid targets keep one active load and only latest waiter',
+    () async {
+      final pending = <String, Completer<ImageHandle?>>{};
+      final images = cache((key) => (pending[key] = Completer()).future);
+      final first = images.acquire('first');
+      final requests = <Future<ImageHandle?>>[];
+      for (var i = 0; i < 100; i++) {
+        requests.add(images.acquire('$i'));
+      }
+      expect(pending.keys, ['first']);
+      expect(await first, isNull);
+      for (final request in requests.take(99)) {
+        expect(await request, isNull);
+      }
+      final stale = ImageHandle('first');
+      pending['first']!.complete(stale);
+      await Future<void>.delayed(Duration.zero);
+      expect(stale.disposed, true);
+      expect(pending.keys, ['first', '99']);
+      pending['99']!.complete(ImageHandle('99'));
+      final latest = (await requests.last)!;
+      expect(latest.key, '99');
+      images.clear();
+      latest.dispose();
+    },
+  );
+
+  test(
+    'clear rejects late same-key result before loading new source',
+    () async {
+      final loads = <Completer<ImageHandle?>>[];
+      final images = cache((_) {
+        final pending = Completer<ImageHandle?>();
+        loads.add(pending);
+        return pending.future;
+      });
+      final old = images.acquire('same');
+      final revision = images.revision;
+      images.clear();
+      expect(images.revision, greaterThan(revision));
+      final current = images.acquire('same');
+      expect(await old, isNull);
+      expect(loads.length, 1);
+      final stale = ImageHandle('old');
+      loads.first.complete(stale);
+      await Future<void>.delayed(Duration.zero);
+      expect(stale.disposed, true);
+      expect(loads.length, 2);
+      loads.last.complete(ImageHandle('new'));
+      final handle = (await current)!;
+      expect(handle.key, 'new');
+      images.clear();
+      handle.dispose();
+    },
+  );
+
+  test(
+    'cached hit supersedes in-flight waiter and releases late result',
+    () async {
+      final pending = Completer<ImageHandle?>();
+      final images = cache((key) async {
+        if (key == 'slow') return pending.future;
+        return ImageHandle(key);
+      });
+      final first = (await images.acquire('cached'))!;
+      final slow = images.acquire('slow');
+      final hit = (await images.acquire('cached'))!;
+      expect(await slow, isNull);
+      final stale = ImageHandle('slow');
+      pending.complete(stale);
+      await Future<void>.delayed(Duration.zero);
+      expect(stale.disposed, true);
+      images.clear();
+      first.dispose();
+      hit.dispose();
+    },
+  );
+
+  test('failed decode completes without poisoning retries', () async {
+    var attempts = 0;
+    final images = cache((key) async {
+      if (++attempts == 1) throw StateError('decode failed');
+      return ImageHandle(key);
+    });
+    expect(await images.acquire('retry'), isNull);
+    final handle = (await images.acquire('retry'))!;
+    expect(attempts, 2);
+    images.clear();
+    handle.dispose();
+  });
+
+  test(
+    'closing owner without replacement releases eventual decoded image',
+    () async {
+      final pending = Completer<ImageHandle?>();
+      final images = cache((_) => pending.future);
+      final request = images.acquire('closed');
+      images.clear();
+      expect(await request, isNull);
+      final late = ImageHandle('closed');
+      pending.complete(late);
+      await Future<void>.delayed(Duration.zero);
+      expect(late.disposed, true);
+    },
+  );
+}

@@ -1,0 +1,81 @@
+import 'dart:io' show Platform;
+import 'dart:ui' as ui;
+
+import 'package:PiliPlus/services/btr/image_handle_tracker.dart';
+
+abstract final class PreviewImageProbe {
+  static const enabled =
+      bool.fromEnvironment('BTR_DEVICE_TEST') &&
+      String.fromEnvironment('BTR_BUILD_ID') ==
+          'preview-owner-probe-20261027-01';
+  static ImageHandleTracker? _tracker;
+  static ui.ImageEventCallback? _creationObserver, _disposalObserver;
+
+  static bool install() {
+    if (!enabled || !Platform.isAndroid) return false;
+    if (_tracker != null) return true;
+    final tracker = _tracker = ImageHandleTracker();
+    final previousCreate = ui.Image.onCreate;
+    final previousDispose = ui.Image.onDispose;
+    _creationObserver = (image) {
+      try {
+        previousCreate?.call(image);
+      } catch (_) {
+        tracker.markIncomplete();
+        rethrow;
+      }
+      try {
+        tracker.created(image, image.width, image.height);
+      } catch (_) {
+        tracker.markIncomplete();
+      }
+    };
+    _disposalObserver = (image) {
+      try {
+        previousDispose?.call(image);
+      } catch (_) {
+        tracker.markIncomplete();
+        rethrow;
+      }
+      try {
+        tracker.disposalObserved(image);
+      } catch (_) {
+        tracker.markIncomplete();
+      }
+    };
+    ui.Image.onCreate = _creationObserver;
+    ui.Image.onDispose = _disposalObserver;
+    return true;
+  }
+
+  static void markPreview(ui.Image image) {
+    if (!enabled) return;
+    try {
+      _tracker?.markPreview(image);
+    } catch (_) {
+      _tracker?.markIncomplete();
+    }
+  }
+
+  static void cacheClear({required bool before, required int entries}) {
+    if (!enabled) return;
+    try {
+      _tracker?.previewCacheClear(before: before, entries: entries);
+    } catch (_) {
+      _tracker?.markIncomplete();
+    }
+  }
+
+  static Map<String, Object?> snapshot() {
+    try {
+      return _tracker?.snapshot(
+            observersIntact:
+                identical(ui.Image.onCreate, _creationObserver) &&
+                identical(ui.Image.onDispose, _disposalObserver),
+          ) ??
+          {'counterComplete': false};
+    } catch (_) {
+      return {'counterComplete': false, 'snapshotFailed': true};
+    }
+  }
+}

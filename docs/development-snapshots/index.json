@@ -1,0 +1,428 @@
+[
+  {
+    "file": "ip-1027-01/lib/plugin/pl_player/view/view.dart.txt",
+    "source": "lib/plugin/pl_player/view/view.dart",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "sp-1026-01/lib/plugin/pl_player/view/view.dart.txt",
+    "source": "lib/plugin/pl_player/view/view.dart",
+    "checkout": "sp-1026-01",
+    "base": "b58cf3347590465968ddb8a2c954e36f5c3f8f7b"
+  },
+  {
+    "file": "as-1106-01/lib/plugin/pl_player/view/view.dart.txt",
+    "source": "lib/plugin/pl_player/view/view.dart",
+    "checkout": "as-1106-01",
+    "base": "1b3af482dc263711ea11dfd4a5127831aea3d767"
+  },
+  {
+    "file": "rp-1026-01/lib/plugin/pl_player/controller.dart.txt",
+    "source": "lib/plugin/pl_player/controller.dart",
+    "checkout": "rp-1026-01",
+    "base": "4ba7d6bf539bff79141b4105c7f017e16c468833"
+  },
+  {
+    "file": "sp-1026-01/lib/plugin/pl_player/controller.dart.txt",
+    "source": "lib/plugin/pl_player/controller.dart",
+    "checkout": "sp-1026-01",
+    "base": "b58cf3347590465968ddb8a2c954e36f5c3f8f7b"
+  },
+  {
+    "file": "ip-1027-01/lib/plugin/pl_player/controller.dart.txt",
+    "source": "lib/plugin/pl_player/controller.dart",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "rp-1026-01/test/btr/controller_recovery_test.dart.txt",
+    "source": "test/btr/controller_recovery_test.dart",
+    "checkout": "rp-1026-01",
+    "base": "4ba7d6bf539bff79141b4105c7f017e16c468833"
+  },
+  {
+    "file": "rw-1027-01/lib/services/btr/transport.dart.txt",
+    "source": "lib/services/btr/transport.dart",
+    "checkout": "rw-1027-01",
+    "base": "4d0812b1b3dc18dfd19783ecd7433117c2257b4d"
+  },
+  {
+    "file": "rp-1026-01/lib/services/btr/transport.dart.txt",
+    "source": "lib/services/btr/transport.dart",
+    "checkout": "rp-1026-01",
+    "base": "4ba7d6bf539bff79141b4105c7f017e16c468833"
+  },
+  {
+    "file": "fix-1017-01/lib/services/btr/transport.dart.txt",
+    "source": "lib/services/btr/transport.dart",
+    "checkout": "fix-1017-01",
+    "base": "d0b600e9b8deaddbee54774e501474e28686898e"
+  },
+  {
+    "file": "rp-1026-01/test/btr/demand_lifecycle_test.dart.txt",
+    "source": "test/btr/demand_lifecycle_test.dart",
+    "checkout": "rp-1026-01",
+    "base": "4ba7d6bf539bff79141b4105c7f017e16c468833"
+  },
+  {
+    "file": "fix-1017-01/BTR_EXPERIMENT.md",
+    "source": "BTR_EXPERIMENT.md",
+    "checkout": "fix-1017-01",
+    "base": "d0b600e9b8deaddbee54774e501474e28686898e"
+  },
+  {
+    "file": "fix-1017-01/test/btr/transport_test.dart.txt",
+    "source": "test/btr/transport_test.dart",
+    "checkout": "fix-1017-01",
+    "base": "d0b600e9b8deaddbee54774e501474e28686898e"
+  },
+  {
+    "file": "fix-1017-01/test/btr/demand_lifecycle_test.dart.txt",
+    "source": "test/btr/demand_lifecycle_test.dart",
+    "checkout": "fix-1017-01",
+    "base": "d0b600e9b8deaddbee54774e501474e28686898e"
+  },
+  {
+    "file": "ip-1027-01/lib/main.dart.txt",
+    "source": "lib/main.dart",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "ip-1027-01/lib/plugin/pl_player/view/widgets.dart.txt",
+    "source": "lib/plugin/pl_player/view/widgets.dart",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "sp-1026-01/lib/plugin/pl_player/view/widgets.dart.txt",
+    "source": "lib/plugin/pl_player/view/widgets.dart",
+    "checkout": "sp-1026-01",
+    "base": "b58cf3347590465968ddb8a2c954e36f5c3f8f7b"
+  },
+  {
+    "file": "rw-1027-01/test/btr/response_window_test.dart.txt",
+    "source": "test/btr/response_window_test.dart",
+    "checkout": "rw-1027-01",
+    "base": "4d0812b1b3dc18dfd19783ecd7433117c2257b4d"
+  },
+  {
+    "file": "ip-1027-01/lib/services/btr/playback.dart.txt",
+    "source": "lib/services/btr/playback.dart",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "as-1106-01/test/audio_sync/controller_test.dart.txt",
+    "source": "test/audio_sync/controller_test.dart",
+    "checkout": "as-1106-01",
+    "base": "1b3af482dc263711ea11dfd4a5127831aea3d767"
+  },
+  {
+    "file": "sp-1026-01/BTR_PREVIEW_MEMORY_CANDIDATE_20261027.md",
+    "source": "BTR_PREVIEW_MEMORY_CANDIDATE_20261027.md",
+    "checkout": "sp-1026-01",
+    "base": "b58cf3347590465968ddb8a2c954e36f5c3f8f7b"
+  },
+  {
+    "file": "fix-1017-01/lib/services/btr/metrics.dart.txt",
+    "source": "lib/services/btr/metrics.dart",
+    "checkout": "fix-1017-01",
+    "base": "d0b600e9b8deaddbee54774e501474e28686898e"
+  },
+  {
+    "file": "fix-1017-01/lib/services/btr/playback.dart.txt",
+    "source": "lib/services/btr/playback.dart",
+    "checkout": "fix-1017-01",
+    "base": "d0b600e9b8deaddbee54774e501474e28686898e"
+  },
+  {
+    "file": "rw-1027-01/BTR_RESPONSE_WINDOW_OFFLINE_RESULT_20261027.md",
+    "source": "BTR_RESPONSE_WINDOW_OFFLINE_RESULT_20261027.md",
+    "checkout": "rw-1027-01",
+    "base": "4d0812b1b3dc18dfd19783ecd7433117c2257b4d"
+  },
+  {
+    "file": "sp-1026-01/BTR_RAPID_SEEK_HUMAN_CONFIRM_20261027.md",
+    "source": "BTR_RAPID_SEEK_HUMAN_CONFIRM_20261027.md",
+    "checkout": "sp-1026-01",
+    "base": "b58cf3347590465968ddb8a2c954e36f5c3f8f7b"
+  },
+  {
+    "file": "ip-1027-01/BTR_CAPACITY_ABLATION_RESULT_20261027.md",
+    "source": "BTR_CAPACITY_ABLATION_RESULT_20261027.md",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "rw-1027-01/BTR_CAPACITY_ABLATION_RESULT_20261027.md",
+    "source": "BTR_CAPACITY_ABLATION_RESULT_20261027.md",
+    "checkout": "rw-1027-01",
+    "base": "4d0812b1b3dc18dfd19783ecd7433117c2257b4d"
+  },
+  {
+    "file": "sp-1026-01/BTR_CAPACITY_ABLATION_RESULT_20261027.md",
+    "source": "BTR_CAPACITY_ABLATION_RESULT_20261027.md",
+    "checkout": "sp-1026-01",
+    "base": "b58cf3347590465968ddb8a2c954e36f5c3f8f7b"
+  },
+  {
+    "file": "sp-1026-01/test/btr/preview_image_cache_test.dart.txt",
+    "source": "test/btr/preview_image_cache_test.dart",
+    "checkout": "sp-1026-01",
+    "base": "b58cf3347590465968ddb8a2c954e36f5c3f8f7b"
+  },
+  {
+    "file": "rp-1026-01/BTR_RESUME_RESPONSE_DEVICE_RESULT_20261026.md",
+    "source": "BTR_RESUME_RESPONSE_DEVICE_RESULT_20261026.md",
+    "checkout": "rp-1026-01",
+    "base": "4ba7d6bf539bff79141b4105c7f017e16c468833"
+  },
+  {
+    "file": "rw-1027-01/lib/services/btr/policy.dart.txt",
+    "source": "lib/services/btr/policy.dart",
+    "checkout": "rw-1027-01",
+    "base": "4d0812b1b3dc18dfd19783ecd7433117c2257b4d"
+  },
+  {
+    "file": "ip-1027-01/lib/services/btr/image_handle_tracker.dart.txt",
+    "source": "lib/services/btr/image_handle_tracker.dart",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "as-1106-01/lib/services/audio_sync/widgets.dart.txt",
+    "source": "lib/services/audio_sync/widgets.dart",
+    "checkout": "as-1106-01",
+    "base": "1b3af482dc263711ea11dfd4a5127831aea3d767"
+  },
+  {
+    "file": "ip-1027-01/BTR_ACCEPTANCE_GAPS_20261027.md",
+    "source": "BTR_ACCEPTANCE_GAPS_20261027.md",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "ip-1027-01/BTR_PREVIEW_OWNER_PROBE_RESULT_20261027.md",
+    "source": "BTR_PREVIEW_OWNER_PROBE_RESULT_20261027.md",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "as-1106-01/test/audio_sync/widgets_test.dart.txt",
+    "source": "test/audio_sync/widgets_test.dart",
+    "checkout": "as-1106-01",
+    "base": "1b3af482dc263711ea11dfd4a5127831aea3d767"
+  },
+  {
+    "file": "ip-1027-01/test/btr/preview_image_probe_observer_test.dart.txt",
+    "source": "test/btr/preview_image_probe_observer_test.dart",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "ip-1027-01/BTR_HTTP_STOP_DIAG_20261027.md",
+    "source": "BTR_HTTP_STOP_DIAG_20261027.md",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "rw-1027-01/BTR_HTTP_STOP_DIAG_20261027.md",
+    "source": "BTR_HTTP_STOP_DIAG_20261027.md",
+    "checkout": "rw-1027-01",
+    "base": "4d0812b1b3dc18dfd19783ecd7433117c2257b4d"
+  },
+  {
+    "file": "sp-1026-01/BTR_HTTP_STOP_DIAG_20261027.md",
+    "source": "BTR_HTTP_STOP_DIAG_20261027.md",
+    "checkout": "sp-1026-01",
+    "base": "b58cf3347590465968ddb8a2c954e36f5c3f8f7b"
+  },
+  {
+    "file": "as-1106-01/AUDIO_SYNC.md",
+    "source": "AUDIO_SYNC.md",
+    "checkout": "as-1106-01",
+    "base": "1b3af482dc263711ea11dfd4a5127831aea3d767"
+  },
+  {
+    "file": "sp-1026-01/test/btr/video_shot_loader_lifecycle_test.dart.txt",
+    "source": "test/btr/video_shot_loader_lifecycle_test.dart",
+    "checkout": "sp-1026-01",
+    "base": "b58cf3347590465968ddb8a2c954e36f5c3f8f7b"
+  },
+  {
+    "file": "ip-1027-01/test/btr/image_handle_tracker_test.dart.txt",
+    "source": "test/btr/image_handle_tracker_test.dart",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "rp-1026-01/BTR_RESUME_RESPONSE_CANDIDATE_20261026.md",
+    "source": "BTR_RESUME_RESPONSE_CANDIDATE_20261026.md",
+    "checkout": "rp-1026-01",
+    "base": "4ba7d6bf539bff79141b4105c7f017e16c468833"
+  },
+  {
+    "file": "sp-1026-01/lib/services/preview_image_cache.dart.txt",
+    "source": "lib/services/preview_image_cache.dart",
+    "checkout": "sp-1026-01",
+    "base": "b58cf3347590465968ddb8a2c954e36f5c3f8f7b"
+  },
+  {
+    "file": "sp-1026-01/BTR_REPEAT_SEEK_MEMORY_20261027.md",
+    "source": "BTR_REPEAT_SEEK_MEMORY_20261027.md",
+    "checkout": "sp-1026-01",
+    "base": "b58cf3347590465968ddb8a2c954e36f5c3f8f7b"
+  },
+  {
+    "file": "fix-1017-01/lib/services/btr/monitor_data.dart.txt",
+    "source": "lib/services/btr/monitor_data.dart",
+    "checkout": "fix-1017-01",
+    "base": "d0b600e9b8deaddbee54774e501474e28686898e"
+  },
+  {
+    "file": "ip-1027-01/lib/services/btr/preview_image_probe.dart.txt",
+    "source": "lib/services/btr/preview_image_probe.dart",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "cap-1022-01/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "cap-1022-01",
+    "base": "f357ef889edd43c67ef2fe5def9cc1fe1f16d5f1"
+  },
+  {
+    "file": "lp1202/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "lp1202",
+    "base": "f4b1e06d7debec86f2ecb0c76880b0b6da7e9786"
+  },
+  {
+    "file": "lr1130/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "lr1130",
+    "base": "0a99f76130a9ec4119d036f84f38dee6aac2e04b"
+  },
+  {
+    "file": "vf1211/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "vf1211",
+    "base": "c0280dd29879163030caca5cdb47fd39e9bafff5"
+  },
+  {
+    "file": "pf-1018-08/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "pf-1018-08",
+    "base": "5b7e242f5e50d9fa8ca0de85bc4b7e6016899b9a"
+  },
+  {
+    "file": "cr-1023-01/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "cr-1023-01",
+    "base": "565178e3babf180acb903f2d731f9a0296b242e8"
+  },
+  {
+    "file": "fix-1017-01/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "fix-1017-01",
+    "base": "d0b600e9b8deaddbee54774e501474e28686898e"
+  },
+  {
+    "file": "as-1106-01/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "as-1106-01",
+    "base": "1b3af482dc263711ea11dfd4a5127831aea3d767"
+  },
+  {
+    "file": "dv-1022-01/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "dv-1022-01",
+    "base": "08020b4dfeb734689c35f56afd624046ab897355"
+  },
+  {
+    "file": "ip-1027-01/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "ip-1027-01",
+    "base": "247b29d2cf0025275d6f6032c63023fe33e484fc"
+  },
+  {
+    "file": "mod-1106-01/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "mod-1106-01",
+    "base": "1f0d304a3e161e35980565b1088dc79c0717b424"
+  },
+  {
+    "file": "pf-1017-04/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "pf-1017-04",
+    "base": "2e896d6e9b496363a3fabcfa17eb8fcec69ae682"
+  },
+  {
+    "file": "pf-1017-05/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "pf-1017-05",
+    "base": "103a207e7612f72e2ebb2bfbfb678a054bdb3955"
+  },
+  {
+    "file": "pf-1017-06/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "pf-1017-06",
+    "base": "e41269c0d82077f9e17107a8868a91c478513085"
+  },
+  {
+    "file": "rw-1027-01/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "rw-1027-01",
+    "base": "4d0812b1b3dc18dfd19783ecd7433117c2257b4d"
+  },
+  {
+    "file": "20261016-01/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "20261016-01",
+    "base": "15fe69ee4d656c366fd82817b1af8a07caad6e02"
+  },
+  {
+    "file": "diagnostics-export-1018-01/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "diagnostics-export-1018-01",
+    "base": "92c06f6049a37b1495e7cf07f009ed029f098b69"
+  },
+  {
+    "file": "pf-1017-02/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "pf-1017-02",
+    "base": "f764b9ce6dba8fb8370f1d9b2e099f293def4b39"
+  },
+  {
+    "file": "pf-1017-03/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "pf-1017-03",
+    "base": "326bf3872e6013fc5eb6bbbee5ddb808498983e7"
+  },
+  {
+    "file": "pf-1018-07/toolchain-inputs.json",
+    "source": ".toolchain/reuse.json",
+    "checkout": "pf-1018-07",
+    "base": "03804e1e619d9a49437cdee7b414a529041aa8e7"
+  },
+  {
+    "file": "as-1106-01/tool/audio_sync_verify.ps1",
+    "source": "tool/audio_sync_verify.ps1",
+    "checkout": "as-1106-01",
+    "base": "1b3af482dc263711ea11dfd4a5127831aea3d767"
+  },
+  {
+    "file": "as-1106-01/lib/services/audio_sync/settings.dart.txt",
+    "source": "lib/services/audio_sync/settings.dart",
+    "checkout": "as-1106-01",
+    "base": "1b3af482dc263711ea11dfd4a5127831aea3d767"
+  },
+  {
+    "file": "sp-1026-01/lib/plugin/pl_player/utils/video_shot_image.dart.txt",
+    "source": "lib/plugin/pl_player/utils/video_shot_image.dart",
+    "checkout": "sp-1026-01",
+    "base": "b58cf3347590465968ddb8a2c954e36f5c3f8f7b"
+  }
+]

@@ -1,0 +1,115 @@
+import 'dart:io';
+
+import 'package:matcher/expect.dart';
+import 'package:test_api/scaffolding.dart';
+
+void main() {
+  test('actual release observer adapter preserves callbacks and DEV gates', () async {
+    final root = Directory.current.path.endsWith('btr_tests')
+        ? Directory.current.parent.parent
+        : Directory.current;
+    final source = File(
+      '${root.path}/lib/services/btr/preview_image_probe.dart',
+    ).readAsStringSync();
+    final adapter = source
+        .substring(source.indexOf('abstract final class PreviewImageProbe'))
+        .replaceAll('ui.', '');
+    final fixture =
+        File(
+          '${root.path}/tool/btr_tests/.dart_tool/preview_probe_observer_fixture.dart',
+        )..writeAsStringSync(
+          '''
+import 'dart:convert';
+import 'package:PiliPlus/services/btr/image_handle_tracker.dart';
+$adapter
+'''
+          r'''
+typedef ImageEventCallback = void Function(Image image);
+class Platform { static bool isAndroid = true; }
+class Image {
+  Image(this._width, this.height, {this.failRead = false}) { onCreate?.call(this); }
+  static ImageEventCallback? onCreate, onDispose;
+  final int _width, height;
+  final bool failRead;
+  bool disposed = false;
+  int get width { if (failRead) throw StateError('observer read failed'); return _width; }
+  void dispose() { onDispose?.call(this); disposed = true; }
+}
+void check(bool value, String message) { if (!value) throw StateError(message); }
+void main() {
+  var created = 0, disposed = 0;
+  var failPriorObserver = false;
+  var failPriorCreate = false;
+  Image.onCreate = (_) { created++; if(failPriorCreate) throw StateError('prior create'); };
+  Image.onDispose = (_) { disposed++; if(failPriorObserver) throw StateError('prior observer'); };
+  final oldCreate = Image.onCreate, oldDispose = Image.onDispose;
+  if (!PreviewImageProbe.enabled) {
+    check(!PreviewImageProbe.install(), 'disabled gate installed');
+    check(identical(oldCreate, Image.onCreate) && identical(oldDispose, Image.onDispose), 'disabled gate changed callbacks');
+    print('PASS disabled observer gate');
+    return;
+  }
+  check(PreviewImageProbe.install(), 'enabled install failed');
+  final image = Image(4800, 2700);
+  PreviewImageProbe.markPreview(image);
+  var s = PreviewImageProbe.snapshot();
+  check(s['counterComplete'] == true && s['trackedLiveHandles'] == 1, 'creation missing');
+  image.dispose();
+  s = PreviewImageProbe.snapshot();
+  check(image.disposed && created == 1 && disposed == 1 && s['trackedLiveHandles'] == 0, 'callback interference');
+  final held = Image(10, 10);
+  failPriorObserver = true;
+  var priorThrew = false;
+  try { held.dispose(); } catch (_) { priorThrew = true; }
+  check(priorThrew && !held.disposed && PreviewImageProbe.snapshot()['trackedLiveHandles'] == 1, 'prior observer failure hidden');
+  failPriorObserver = false; held.dispose();
+  failPriorCreate = true;
+  var priorCreateThrew = false;
+  try { Image(11, 11); } catch (_) { priorCreateThrew = true; }
+  check(priorCreateThrew && PreviewImageProbe.snapshot()['counterComplete'] == false, 'prior creation failure hidden');
+  failPriorCreate = false;
+  final brokenMetadata = Image(1, 1, failRead: true);
+  brokenMetadata.dispose();
+  s = PreviewImageProbe.snapshot();
+  check(brokenMetadata.disposed && s['counterComplete'] == false, 'diagnostic error affected image lifecycle');
+  final replacement = (Image image) {};
+  Image.onDispose = replacement;
+  check(PreviewImageProbe.snapshot()['observersIntact'] == false, 'replacement not detected');
+  PreviewImageProbe.install();
+  check(identical(Image.onDispose, replacement), 'foreign observer overwritten');
+  jsonEncode(PreviewImageProbe.snapshot());
+  print('PASS callback chaining, prior failure preservation, own error containment, replacement detection and serializable bounded metadata');
+}
+''',
+        );
+    try {
+      final config =
+          '${root.path}/tool/btr_tests/.dart_tool/core_package_config.json';
+      for (final definitions in [
+        [
+          '-DBTR_DEVICE_TEST=true',
+          '-DBTR_BUILD_ID=preview-owner-probe-20261027-01',
+        ],
+        [
+          '-DBTR_DEVICE_TEST=false',
+          '-DBTR_BUILD_ID=preview-owner-probe-20261027-01',
+        ],
+        ['-DBTR_DEVICE_TEST=true', '-DBTR_BUILD_ID=other-build'],
+      ]) {
+        final result = await Process.run(Platform.resolvedExecutable, [
+          ...definitions,
+          '--packages=$config',
+          fixture.path,
+        ]);
+        stdout.write(result.stdout);
+        expect(
+          result.exitCode,
+          0,
+          reason: '${result.stdout}\n${result.stderr}',
+        );
+      }
+    } finally {
+      if (fixture.existsSync()) fixture.deleteSync();
+    }
+  });
+}

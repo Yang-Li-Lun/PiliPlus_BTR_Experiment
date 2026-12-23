@@ -1,0 +1,382 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:PiliPlus/services/btr/metrics.dart';
+import 'package:PiliPlus/services/btr/policy.dart';
+import 'package:PiliPlus/services/btr/scheduler.dart';
+import 'package:PiliPlus/services/btr/transport.dart';
+import 'package:matcher/expect.dart';
+import 'package:test_api/scaffolding.dart';
+
+import 'fake_cdn.dart';
+
+class PausedReader {
+  PausedReader._(this.socket);
+  final Socket socket;
+  late StreamSubscription<Uint8List> subscription;
+  final bytes = BytesBuilder(copy: false);
+  final headers = Completer<void>();
+  final ended = Completer<void>();
+
+  static Future<PausedReader> open(String url, int start) async {
+    final uri = Uri.parse(url);
+    final socket = await Socket.connect(uri.host, uri.port);
+    final reader = PausedReader._(socket);
+    reader.subscription = socket.listen(
+      (chunk) {
+        reader.bytes.add(chunk);
+        if (!reader.headers.isCompleted &&
+            latin1.decode(reader.bytes.toBytes()).contains('\r\n\r\n')) {
+          reader.subscription.pause();
+          reader.headers.complete();
+        }
+      },
+      onError: (Object error) {
+        if (!reader.headers.isCompleted) reader.headers.completeError(error);
+        if (!reader.ended.isCompleted) reader.ended.completeError(error);
+      },
+      onDone: () {
+        if (!reader.ended.isCompleted) reader.ended.complete();
+      },
+    );
+    socket.write(
+      'GET ${uri.path} HTTP/1.1\r\nHost: ${uri.host}:${uri.port}\r\n'
+      'Range: bytes=$start-\r\nConnection: close\r\n\r\n',
+    );
+    await socket.flush();
+    return reader;
+  }
+
+  Future<Uint8List> finish() async {
+    subscription.resume();
+    await ended.future.timeout(const Duration(seconds: 4));
+    final all = bytes.takeBytes();
+    final split = latin1.decode(all).indexOf('\r\n\r\n');
+    expect(split, greaterThan(0));
+    expect(
+      latin1.decode(all.sublist(0, split)),
+      contains('206 Partial Content'),
+    );
+    return Uint8List.sublistView(all, split + 4);
+  }
+
+  Future<void> close() async {
+    subscription.resume();
+    socket.destroy();
+    await subscription.cancel();
+  }
+}
+
+void main() {
+  const window = 512 * 1024;
+  final data = Uint8List(12 * 1024 * 1024 + 133);
+  for (var i = 0; i < data.length; i++) {
+    data[i] = (i * 97 + i ~/ 131) % 251;
+  }
+  late FakeCdn cdn;
+  late BtrTransport transport;
+  late BtrMetrics metrics;
+  late String url;
+  final readers = <PausedReader>[];
+
+  Future<void> start({int bytes = window}) async {
+    metrics = BtrMetrics(BtrMode.combined);
+    final scheduler = BtrScheduler();
+    transport = BtrTransport(
+      mode: BtrMode.combined,
+      metrics: metrics,
+      scheduler: scheduler,
+      network: FakeNetwork(scheduler, metrics, cdn),
+      localResponseWindowBytes: bytes,
+    );
+    final urls = await transport.start([
+      BtrTrackSpec(
+        kind: 'video',
+        urls: [
+          'https://origin.bilivideo.com/upgcxcode/video.m4s',
+        ],
+      ),
+    ]);
+    url = urls['video']!;
+  }
+
+  Future<void> waitFor(bool Function() check) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 4));
+    while (!check() && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(check(), true);
+  }
+
+  setUp(() async {
+    cdn = FakeCdn(data);
+    await cdn.start();
+  });
+  tearDown(() async {
+    for (final reader in readers) {
+      await reader.close();
+    }
+    readers.clear();
+    await transport.close();
+    await cdn.close();
+  });
+
+  test(
+    'only open-ended ranges are shortened; arithmetic stays within end',
+    () async {
+      await start();
+      final range = BtrRange.request('bytes=13-', data.length)!;
+      expect(
+        range.responseWindow('bytes=13-', window).header,
+        'bytes=13-524300',
+      );
+      for (final header in [null, 'bytes=13-999999', 'bytes=-999999']) {
+        final requested = BtrRange.request(header, data.length)!;
+        expect(
+          identical(requested.responseWindow(header, window), requested),
+          true,
+        );
+      }
+      const last = 0x7fffffffffffffff;
+      expect(
+        const BtrRange(
+          last - 3,
+          last,
+        ).responseWindow('bytes=9223372036854775804-', 4).end,
+        last,
+      );
+      expect(
+        const BtrRange(
+          last - 3,
+          last,
+        ).responseWindow('bytes=9223372036854775804-', 3).end,
+        last - 1,
+      );
+      expect(BtrRange.request('bytes=1-2,3-4', data.length), isNull);
+    },
+  );
+
+  test(
+    'open-ended 206 continuation reassembles every byte through natural EOF',
+    () async {
+      await start();
+      final client = HttpClient();
+      var cursor = 0, requests = 0;
+      try {
+        while (cursor < data.length) {
+          final request = await client.getUrl(Uri.parse(url));
+          request.headers.set('range', 'bytes=$cursor-');
+          final response = await request.close();
+          final end = (cursor + window - 1).clamp(0, data.length - 1);
+          expect(response.statusCode, 206);
+          expect(response.contentLength, end - cursor + 1);
+          expect(
+            response.headers.value('content-range'),
+            'bytes $cursor-$end/${data.length}',
+          );
+          expect(response.headers.value('etag'), '"fixture-v1"');
+          var offset = cursor;
+          await for (final chunk in response) {
+            for (final value in chunk) {
+              if (offset > end || value != data[offset]) {
+                fail('byte mismatch at $offset');
+              }
+              offset++;
+            }
+          }
+          expect(offset, end + 1);
+          cursor = offset;
+          requests++;
+        }
+        expect(requests, 25);
+        final pastEnd = await client.getUrl(Uri.parse(url));
+        pastEnd.headers.set('range', 'bytes=$cursor-');
+        final response = await pastEnd.close();
+        expect(response.statusCode, 416);
+        expect(
+          response.headers.value('content-range'),
+          'bytes */${data.length}',
+        );
+        await response.drain<void>();
+        await waitFor(() => transport.snapshot()['openProxyResponses'] == 0);
+        expect(transport.snapshot()['proxyCapacityRejections'], 0);
+        expect(
+          transport.snapshot()['peakConnections'] as int,
+          lessThanOrEqualTo(16),
+        );
+      } finally {
+        client.close(force: true);
+      }
+    },
+  );
+
+  test(
+    'eight unconsumed finite responses complete without cancelling consumers',
+    () async {
+      await start();
+      for (var i = 0; i < 8; i++) {
+        readers.add(await PausedReader.open(url, i * 77));
+      }
+      await Future.wait(
+        readers.map(
+          (r) => r.headers.future.timeout(const Duration(seconds: 4)),
+        ),
+      );
+      await waitFor(() => transport.snapshot()['openProxyResponses'] == 0);
+      expect(transport.snapshot()['proxyCapacityRejections'], 0);
+      expect(transport.snapshot()['activeProxyHandlers'], 0);
+      expect(metrics.cancellations, 0);
+      expect(
+        await fetchLocal(url, range: 'bytes=7-'),
+        orderedEquals(data.sublist(7, 7 + window)),
+      );
+      // Consumers are still valid: every announced byte remains readable later.
+      for (var i = 0; i < readers.length; i++) {
+        final received = await readers[i].finish();
+        expect(received, orderedEquals(data.sublist(i * 77, i * 77 + window)));
+      }
+    },
+  );
+
+  test(
+    'control full responses can saturate eight retained valid consumers',
+    () async {
+      await start(bytes: 0);
+      for (var i = 0; i < 8; i++) {
+        readers.add(await PausedReader.open(url, i * 77));
+      }
+      await Future.wait(
+        readers.map(
+          (r) => r.headers.future.timeout(const Duration(seconds: 4)),
+        ),
+      );
+      expect(transport.snapshot()['openProxyResponses'], 8);
+      final client = HttpClient();
+      try {
+        final request = await client.getUrl(Uri.parse(url));
+        request.headers.set('range', 'bytes=9-');
+        final response = await request.close();
+        expect(response.statusCode, 503);
+        await response.drain<void>();
+        expect(transport.snapshot()['proxyCapacityRejections'], 1);
+      } finally {
+        client.close(force: true);
+      }
+    },
+  );
+
+  test('probe: finite response backpressure retains real response ownership', () async {
+    await start();
+    for (var i = 0; i < 8; i++) {
+      readers.add(await PausedReader.open(url, i * 77));
+    }
+    await Future.wait(
+      readers.map((r) => r.headers.future.timeout(const Duration(seconds: 4))),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    final before = transport.snapshot();
+    final client = HttpClient();
+    late int ninthStatus;
+    try {
+      final request = await client.getUrl(Uri.parse(url));
+      request.headers.set('range', 'bytes=7-31');
+      final response = await request.close();
+      ninthStatus = response.statusCode;
+      await response.drain<void>();
+    } finally {
+      client.close(force: true);
+    }
+    // Read all valid consumers before cleanup, proving they were not abandoned.
+    for (var i = 0; i < readers.length; i++) {
+      final received = await readers[i].finish();
+      expect(received, orderedEquals(data.sublist(i * 77, i * 77 + window)));
+    }
+    await waitFor(() => transport.snapshot()['openProxyResponses'] == 0);
+    final after = transport.snapshot();
+    final recovered = await fetchLocal(url, range: 'bytes=7-31');
+    expect(recovered, orderedEquals(data.sublist(7, 32)));
+    final evidencePath = Platform.environment['BTR_RESPONSE_WINDOW_PROBE_OUT'];
+    if (evidencePath != null) {
+      final evidence = File(evidencePath);
+      if (evidence.existsSync()) {
+        throw StateError('probe evidence already exists');
+      }
+      evidence.writeAsStringSync(
+        const JsonEncoder.withIndent('  ').convert({
+          'before': before,
+          'ninthStatus': ninthStatus,
+          'after': after,
+          'announcedBytesOfAllEightConsumersVerified': true,
+          'cancellationsBeforeCleanup': metrics.cancellations,
+          'demandRanges': metrics.events
+              .where((e) => e['event'] == 'demand-started')
+              .toList(),
+          'deviceTest': false,
+          'meaning': 'Finite responses do not establish consumer abandonment or guarantee capacity release under backpressure.',
+        }),
+      );
+    }
+    expect(before['openProxyResponses'], 8);
+    expect(ninthStatus, 503);
+    expect(metrics.cancellations, 0);
+  });
+
+  test(
+    'HEAD, full 200, explicit ends and suffixes retain their contracts',
+    () async {
+      await start();
+      final client = HttpClient();
+      try {
+        final head = await client.headUrl(Uri.parse(url));
+        head.headers.set('range', 'bytes=0-');
+        final response = await head.close();
+        expect(response.statusCode, 200);
+        expect(response.contentLength, data.length);
+        expect(response.headers.value('content-range'), isNull);
+        await response.drain<void>();
+        expect(await fetchLocal(url), orderedEquals(data));
+        expect(
+          await fetchLocal(url, range: 'bytes=17-700000'),
+          orderedEquals(data.sublist(17, 700001)),
+        );
+        expect(
+          await fetchLocal(url, range: 'bytes=-700000'),
+          orderedEquals(data.sublist(data.length - 700000)),
+        );
+      } finally {
+        client.close(force: true);
+      }
+    },
+  );
+
+  test(
+    'without strong identity the open-ended direct response is unchanged',
+    () async {
+      cdn.etag = null;
+      await start();
+      expect(
+        await fetchLocal(url, range: 'bytes=7-'),
+        orderedEquals(data.sublist(7)),
+      );
+    },
+  );
+
+  test(
+    'ETag change in next window fails closed without returning changed bytes',
+    () async {
+      await start();
+      expect(
+        await fetchLocal(url, range: 'bytes=0-'),
+        orderedEquals(data.sublist(0, window)),
+      );
+      cdn.etag = '"changed"';
+      await expectLater(
+        fetchLocal(url, range: 'bytes=$window-'),
+        throwsA(anything),
+      );
+      expect(transport.tracks['video']!.terminal, true);
+    },
+  );
+}

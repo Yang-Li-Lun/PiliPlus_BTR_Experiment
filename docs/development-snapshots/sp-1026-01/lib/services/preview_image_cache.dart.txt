@@ -1,0 +1,102 @@
+import 'dart:async';
+
+/// Owns two decoded sprites and one in-flight load. Callers own returned clones.
+/// Only the latest waiting preview is needed; superseded waiters receive null.
+class PreviewImageCache<T extends Object> {
+  PreviewImageCache({
+    required this.load,
+    required this.clone,
+    required this.release,
+    this.waitLimit = const Duration(seconds: 10),
+  }) {
+    if (waitLimit <= Duration.zero) {
+      throw ArgumentError.value(waitLimit, 'waitLimit');
+    }
+  }
+
+  final Future<T?> Function(String) load;
+  final T Function(T) clone;
+  final void Function(T) release;
+  final Duration waitLimit;
+  final Map<String, T> _images = {};
+  Completer<T?>? _pending;
+  Timer? _deadline;
+  String? _wanted;
+  bool _loading = false;
+  int _revision = 0;
+  int get revision => _revision;
+
+  Future<T?> acquire(String key) {
+    _deadline?.cancel();
+    _deadline = null;
+    _pending?.complete(null);
+    _pending = null;
+    _wanted = null;
+    final hit = _images.remove(key);
+    if (hit != null) {
+      _images[key] = hit;
+      return Future.value(clone(hit));
+    }
+    final pending = _pending = Completer<T?>();
+    _wanted = key;
+    _deadline = Timer(waitLimit, () {
+      _deadline = null;
+      _pending = null;
+      _wanted = null;
+      pending.complete(null);
+    });
+    // CacheManager loads are not cancellable. Do not start a replacement while
+    // one is pending, even after its UI waiter expires; discard its late image.
+    if (!_loading) unawaited(_drain());
+    return pending.future;
+  }
+
+  Future<void> _drain() async {
+    _loading = true;
+    try {
+      while (_wanted != null) {
+        final key = _wanted!;
+        final revision = _revision;
+        T? image;
+        try {
+          image = await load(key);
+        } catch (_) {
+          // A missing/failed preview must not fail media playback.
+        }
+        if (revision != _revision || key != _wanted) {
+          if (image != null) release(image);
+          continue;
+        }
+        final pending = _pending!;
+        _deadline?.cancel();
+        _deadline = null;
+        _pending = null;
+        _wanted = null;
+        if (image != null) {
+          _images[key] = image;
+          while (_images.length > 2) {
+            release(_images.remove(_images.keys.first)!);
+          }
+          pending.complete(clone(image));
+        } else {
+          pending.complete(null);
+        }
+      }
+    } finally {
+      _loading = false;
+    }
+  }
+
+  void clear() {
+    _revision++;
+    _deadline?.cancel();
+    _deadline = null;
+    _pending?.complete(null);
+    _pending = null;
+    _wanted = null;
+    for (final image in _images.values) {
+      release(image);
+    }
+    _images.clear();
+  }
+}

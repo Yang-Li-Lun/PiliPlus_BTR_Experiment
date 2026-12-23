@@ -1,0 +1,166 @@
+import 'dart:collection';
+
+abstract interface class ImageHandleReference {
+  Object? get target;
+}
+
+final class _WeakHandleReference implements ImageHandleReference {
+  _WeakHandleReference(Object handle) : _reference = WeakReference(handle);
+  final WeakReference<Object> _reference;
+  @override
+  Object? get target => _reference.target;
+}
+
+final class _Handle {
+  _Handle(this.reference, this.width, this.height, this.createdAt);
+  final ImageHandleReference reference;
+  final int width, height, createdAt;
+  bool preview = false;
+  int? get rgba8Bytes =>
+      width > 0 && height > 0 && width <= 65536 && height <= 65536
+      ? width * height * 4
+      : null;
+}
+
+/// Numeric observations only. Neither the live table nor event history retains
+/// an image, pixel buffer, URL or callback that captures an image strongly.
+class ImageHandleTracker {
+  ImageHandleTracker({
+    this.limit = 256,
+    int Function()? clock,
+    ImageHandleReference Function(Object)? reference,
+  }) : _clock = clock ?? _elapsedClock(),
+       _reference = reference ?? _WeakHandleReference.new {
+    if (limit < 1 || limit > 256) throw ArgumentError.value(limit, 'limit');
+  }
+
+  static int Function() _elapsedClock() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsedMilliseconds;
+  }
+
+  static const eventLimit = 128;
+  final int limit;
+  final int Function() _clock;
+  final ImageHandleReference Function(Object) _reference;
+  final _ids = Expando<int>('image ownership probe');
+  final _live = <int, _Handle>{};
+  final _events = Queue<Map<String, Object?>>();
+  final _created = [0, 0], _disposed = [0, 0], _collected = [0, 0];
+  int _nextId = 0, _dropped = 0, _errors = 0, _eventsDropped = 0;
+  int _peakLive = 0, _peakRgba8Bytes = 0;
+
+  void _event(String op, [Map<String, Object?> values = const {}]) {
+    if (_events.length == eventLimit) {
+      _events.removeFirst();
+      _eventsDropped++;
+    }
+    _events.add({'atMs': _clock(), 'op': op, ...values});
+  }
+
+  void markIncomplete() => _errors++;
+
+  void _sweep() {
+    final dead = _live.entries
+        .where((e) => e.value.reference.target == null)
+        .toList();
+    for (final entry in dead) {
+      _live.remove(entry.key);
+      _collected[entry.value.preview ? 1 : 0]++;
+      _event('gc-observed', {'id': entry.key, 'preview': entry.value.preview});
+    }
+  }
+
+  void created(Object image, int width, int height) {
+    _sweep();
+    if (_ids[image] != null) {
+      markIncomplete();
+      return;
+    }
+    if (_live.length == limit) {
+      _dropped++;
+      return;
+    }
+    final id = ++_nextId;
+    final handle = _Handle(_reference(image), width, height, _clock());
+    _ids[image] = id;
+    _live[id] = handle;
+    _created[0]++;
+    if (handle.rgba8Bytes == null) markIncomplete();
+    if (_live.length > _peakLive) _peakLive = _live.length;
+    final bytes = _live.values.fold<int>(0, (n, h) => n + (h.rgba8Bytes ?? 0));
+    if (bytes > _peakRgba8Bytes) _peakRgba8Bytes = bytes;
+    _event('created', {'id': id, 'width': width, 'height': height});
+  }
+
+  void markPreview(Object image) {
+    final handle = _live[_ids[image]];
+    if (handle == null) {
+      markIncomplete();
+    } else if (!handle.preview) {
+      handle.preview = true;
+      _created[0]--;
+      _created[1]++;
+      _event('preview-decoded', {'id': _ids[image]});
+    }
+  }
+
+  void disposalObserved(Object image) {
+    final id = _ids[image];
+    if (id == null) return;
+    _ids[image] = null;
+    final handle = _live.remove(id);
+    if (handle == null) {
+      markIncomplete();
+      return;
+    }
+    _disposed[handle.preview ? 1 : 0]++;
+    _event('dispose-observed', {'id': id, 'preview': handle.preview});
+  }
+
+  void previewCacheClear({required bool before, required int entries}) =>
+      _event(before ? 'preview-clear-start' : 'preview-clear-return', {
+        'cacheEntries': entries,
+      });
+
+  Map<String, Object?> snapshot({required bool observersIntact}) {
+    _sweep();
+    return {
+      'schema': 1,
+      'atMs': _clock(),
+      'counterComplete': observersIntact && _dropped == 0 && _errors == 0,
+      'observersIntact': observersIntact,
+      'trackingLimit': limit,
+      'trackingDropped': _dropped,
+      'observerErrors': _errors,
+      'trackedLiveHandles': _live.length,
+      'peakTrackedLiveHandles': _peakLive,
+      'peakRgba8EquivalentBytes': _peakRgba8Bytes,
+      'categories': {
+        for (var i = 0; i < 2; i++)
+          i == 0 ? 'otherUiImages' : 'decodedPreviews': {
+            'created': _created[i],
+            'disposeObserved': _disposed[i],
+            'gcWithoutDisposeObserved': _collected[i],
+            'reachableHandles': _live.values
+                .where((h) => h.preview == (i == 1))
+                .length,
+          },
+      },
+      'live': [
+        for (final entry in _live.entries)
+          {
+            'id': entry.key,
+            'preview': entry.value.preview,
+            'width': entry.value.width,
+            'height': entry.value.height,
+            'rgba8EquivalentBytes': entry.value.rgba8Bytes,
+            'createdAtMs': entry.value.createdAt,
+          },
+      ],
+      'eventsDropped': _eventsDropped,
+      'events': _events.toList(),
+      'meaning': 'Dart ui.Image handle observations, not native/GPU allocation ownership. RGBA8 equivalents are not measured allocation sizes and can double-count shared clones. GC times are detection times.',
+    };
+  }
+}

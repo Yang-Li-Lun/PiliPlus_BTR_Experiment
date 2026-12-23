@@ -1,0 +1,124 @@
+import 'package:PiliPlus/services/btr/image_handle_tracker.dart';
+import 'package:matcher/expect.dart';
+import 'package:test_api/scaffolding.dart';
+
+class FakeImage {}
+
+class FakeReference implements ImageHandleReference {
+  FakeReference(this.target);
+  @override
+  Object? target;
+}
+
+void main() {
+  test('preview marking and disposal produce balanced ownership counters', () {
+    var time = 0;
+    final tracker = ImageHandleTracker(clock: () => time);
+    final image = FakeImage();
+    tracker
+      ..created(image, 4800, 2700)
+      ..markPreview(image);
+    var s = tracker.snapshot(observersIntact: true);
+    expect(s['counterComplete'], true);
+    expect(s['trackedLiveHandles'], 1);
+    expect(s['peakRgba8EquivalentBytes'], 4800 * 2700 * 4);
+    expect((s['categories'] as Map)['decodedPreviews'], {
+      'created': 1,
+      'disposeObserved': 0,
+      'gcWithoutDisposeObserved': 0,
+      'reachableHandles': 1,
+    });
+    time = 50;
+    tracker.disposalObserved(image);
+    s = tracker.snapshot(observersIntact: true);
+    expect(s['trackedLiveHandles'], 0);
+    expect(
+      ((s['categories'] as Map)['decodedPreviews'] as Map)['disposeObserved'],
+      1,
+    );
+    expect(s['live'], isEmpty);
+  });
+
+  test('simulated weak collection is distinguished from explicit disposal', () {
+    late FakeReference weak;
+    final tracker = ImageHandleTracker(
+      reference: (image) => weak = FakeReference(image),
+    );
+    final image = FakeImage();
+    tracker
+      ..created(image, 100, 200)
+      ..markPreview(image);
+    weak.target = null; // Deterministic fixture, not proof of VM GC timing.
+    final s = tracker.snapshot(observersIntact: true);
+    expect(s['trackedLiveHandles'], 0);
+    expect((s['categories'] as Map)['decodedPreviews'], {
+      'created': 1,
+      'disposeObserved': 0,
+      'gcWithoutDisposeObserved': 1,
+      'reachableHandles': 0,
+    });
+  });
+
+  test('metadata overflow remains bounded and fails completeness closed', () {
+    final tracker = ImageHandleTracker(limit: 2);
+    final images = List.generate(3, (_) => FakeImage());
+    for (final image in images) {
+      tracker.created(image, 100, 100);
+    }
+    var s = tracker.snapshot(observersIntact: true);
+    expect(s['trackedLiveHandles'], 2);
+    expect(s['trackingDropped'], 1);
+    expect(s['counterComplete'], false);
+    for (final image in images) {
+      tracker.disposalObserved(image);
+    }
+    s = tracker.snapshot(observersIntact: true);
+    expect(s['trackedLiveHandles'], 0);
+    expect(s['counterComplete'], false);
+  });
+
+  test('history truncation is independent from complete bounded counters', () {
+    final tracker = ImageHandleTracker();
+    for (var i = 0; i < 200; i++) {
+      tracker.previewCacheClear(before: i.isEven, entries: 0);
+    }
+    final s = tracker.snapshot(observersIntact: true);
+    expect((s['events'] as List).length, 128);
+    expect(s['eventsDropped'], 72);
+    expect(s['counterComplete'], true);
+  });
+
+  test(
+    'observer replacement and invalid size never produce a complete zero',
+    () {
+      final tracker = ImageHandleTracker();
+      expect(
+        tracker.snapshot(observersIntact: false)['counterComplete'],
+        false,
+      );
+      final image = FakeImage();
+      tracker.created(image, 0x7fffffffffffffff, 0x7fffffffffffffff);
+      final s = tracker.snapshot(observersIntact: true);
+      expect(s['counterComplete'], false);
+      expect((s['live'] as List).single['rgba8EquivalentBytes'], isNull);
+    },
+  );
+
+  test(
+    'unknown previews and duplicate creation are diagnosed without throwing',
+    () {
+      final tracker = ImageHandleTracker();
+      final image = FakeImage();
+      tracker
+        ..markPreview(image)
+        ..created(image, 1, 1)
+        ..created(image, 1, 1)
+        ..disposalObserved(image)
+        ..disposalObserved(image);
+      final s = tracker.snapshot(observersIntact: true);
+      expect(s['counterComplete'], false);
+      expect(s['observerErrors'], 2);
+      expect(s['trackedLiveHandles'], 0);
+    },
+  );
+}

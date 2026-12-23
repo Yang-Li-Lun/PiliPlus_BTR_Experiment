@@ -1,0 +1,118 @@
+import 'dart:io';
+
+import 'package:matcher/expect.dart';
+import 'package:test_api/scaffolding.dart';
+
+void main() {
+  test(
+    'actual thumbnail loader releases owned native handles on every failure',
+    () async {
+      final root = Directory.current.path.endsWith('btr_tests')
+          ? Directory.current.parent.parent
+          : Directory.current;
+      final source = File(
+        '${root.path}/lib/plugin/pl_player/utils/video_shot_image.dart',
+      ).readAsStringSync();
+      final method = source
+          .substring(source.indexOf('Future<ui.Image?>'))
+          .replaceAll('ui.', '');
+      final fixture =
+          File(
+            '${root.path}/tool/btr_tests/.dart_tool/video_shot_loader_fixture.dart',
+          )..writeAsStringSync(
+            method +
+                r'''
+String failure = '';
+final trace = <String>[];
+final resources = <Resource>[];
+void step(String name) {
+  trace.add(name);
+  if (failure == name) throw StateError(name);
+}
+class Resource {
+  Resource(this.name) {
+    step('create-$name');
+    resources.add(this);
+  }
+  final String name;
+  bool disposed = false;
+  void dispose() {
+    if (disposed) throw StateError('double dispose $name');
+    disposed = true;
+    trace.add('dispose-$name');
+  }
+}
+class Image extends Resource { Image():super('image'); }
+class Frame { Frame(this.image); final Image image; }
+class Codec extends Resource {
+  Codec():super('codec');
+  Future<Frame> getNextFrame() async {
+    step('frame');
+    return Frame(Image());
+  }
+}
+class ImageDescriptor extends Resource {
+  ImageDescriptor():super('descriptor');
+  static Future<ImageDescriptor> encoded(ImmutableBuffer buffer) async {
+    if (buffer.disposed) throw StateError('disposed buffer');
+    return ImageDescriptor();
+  }
+  Future<Codec> instantiateCodec() async => Codec();
+}
+class ImmutableBuffer extends Resource {
+  ImmutableBuffer():super('buffer');
+  static Future<ImmutableBuffer> fromFilePath(String path) async => ImmutableBuffer();
+}
+class CacheManager {
+  static final manager = CacheManager();
+  Future<CachedFile> getSingleFile(String url, {String? key, Map<String,String>? headers}) async {
+    if (url != 'safe-thumbnail' || key != 'cache-key' || !identical(headers, Constants.baseHeaders)) {
+      throw StateError('thumbnail URL/header/cache contract changed');
+    }
+    step('file');
+    return CachedFile();
+  }
+}
+class CachedFile { final path = 'cached-image'; }
+class ImageUtils { static String safeThumbnailUrl(String url) => 'safe-thumbnail'; }
+class Utils { static String getFileName(String url, {bool? fileExt}) => 'cache-key'; }
+class Constants { static final baseHeaders = <String,String>{'header':'unchanged'}; }
+Future<void> main() async {
+  for (final fail in ['', 'file', 'create-buffer', 'create-descriptor', 'create-codec', 'frame']) {
+    failure = fail;
+    trace.clear(); resources.clear();
+    final image = await loadVideoShotImage('thumbnail');
+    if ((fail.isEmpty) != (image != null)) throw StateError('result for $fail: $trace');
+    if (image?.disposed == true) throw StateError('returned image was disposed');
+    final expected = resources.where((r) => r.name != 'image').toList().reversed;
+    final released = trace.where((s) => s.startsWith('dispose-')).toList();
+    if (released.join(',') != expected.map((r) => 'dispose-${r.name}').join(',')) {
+      throw StateError('release order for $fail: $trace');
+    }
+    image?.dispose();
+    if (resources.any((r) => !r.disposed)) throw StateError('leaked resource for $fail');
+    print('PASS loader lifecycle: ${fail.isEmpty ? "success" : fail}');
+  }
+}
+''',
+          );
+      try {
+        final result = await Process.run(Platform.resolvedExecutable, [
+          fixture.path,
+        ]);
+        stdout.write(result.stdout);
+        expect(
+          result.exitCode,
+          0,
+          reason: '${result.stdout}\n${result.stderr}',
+        );
+        expect(
+          'PASS loader lifecycle:'.allMatches(result.stdout.toString()).length,
+          6,
+        );
+      } finally {
+        if (fixture.existsSync()) fixture.deleteSync();
+      }
+    },
+  );
+}
