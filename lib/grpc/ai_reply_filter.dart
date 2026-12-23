@@ -1,11 +1,35 @@
 import 'dart:io' show Platform;
 
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
+import 'package:fixnum/fixnum.dart' show Int64;
 
 final useTraditionalReplyText = RegExp(
   r'^zh[-_](Hant|TW|HK|MO)',
   caseSensitive: false,
 ).hasMatch(Platform.localeName);
+
+class AiReplyCounter {
+  AiReplyCounter(this.onChanged);
+  final void Function(int) onChanged;
+  final _ids = <Int64>{};
+
+  bool matches(ReplyInfo reply) {
+    if (!isAiReply(reply)) return false;
+    if (_ids.add(reply.id)) onChanged(_ids.length);
+    return true;
+  }
+
+  void reset() {
+    if (_ids.isEmpty) return;
+    _ids.clear();
+    onChanged(0);
+  }
+}
+
+String aiReplyCountLabel(int count) {
+  if (count == 0) return '';
+  return useTraditionalReplyText ? '已過濾 $count 則' : '已过滤 $count 条';
+}
 
 final _fishName = RegExp('肥[鱼魚]');
 final _emailChar = RegExp(r'[\w.+-]');

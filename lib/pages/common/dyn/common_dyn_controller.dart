@@ -39,6 +39,7 @@ abstract class CommonDynController extends ReplyController<MainListReply>
 
   @override
   Future<LoadingState<MainListReply>> customGetData() => ReplyGrpc.mainList(
+    counter: aiCounter,
     type: replyType,
     oid: oid,
     rpid: rootRpId,

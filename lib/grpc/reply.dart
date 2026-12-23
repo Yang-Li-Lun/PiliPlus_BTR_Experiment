@@ -98,9 +98,9 @@ abstract final class ReplyGrpc {
         reply.content.atNameToMid.length >= blockReplyAtCount!;
   }
 
-  static bool needRemoveGrpc(ReplyInfo reply) {
+  static bool needRemoveGrpc(ReplyInfo reply, AiReplyCounter counter) {
     return GlobalData().blackMids.contains(reply.mid.toInt()) ||
-        (filterAiReplies && isAiReply(reply)) ||
+        (filterAiReplies && counter.matches(reply)) ||
         _blockReplyAtCount(reply) ||
         _blockAtOnlyReply(reply) ||
         (antiGoodsReply && _needRemoveGoodGrpc(reply)) ||
@@ -108,6 +108,7 @@ abstract final class ReplyGrpc {
   }
 
   static Future<LoadingState<MainListReply>> mainList({
+    required AiReplyCounter counter,
     required int type,
     required int oid,
     Int64? rpid,
@@ -131,21 +132,21 @@ abstract final class ReplyGrpc {
       MainListReply.fromBuffer,
     );
     if (res case Success(:final response)) {
-      // keyword filter
+      bool remove(ReplyInfo item) => needRemoveGrpc(item, counter);
       if (response.hasUpTop()) {
         final topReply = response.upTop;
-        if (needRemoveGrpc(topReply)) {
+        if (remove(topReply)) {
           response.clearUpTop();
         } else {
-          topReply.replies.removeWhere(needRemoveGrpc);
+          topReply.replies.removeWhere(remove);
         }
       }
 
       if (response.replies.isNotEmpty) {
         response.replies.removeWhere((item) {
-          final hasMatch = needRemoveGrpc(item);
+          final hasMatch = remove(item);
           if (!hasMatch && item.replies.isNotEmpty) {
-            item.replies.removeWhere(needRemoveGrpc);
+            item.replies.removeWhere(remove);
           }
           return hasMatch;
         });
@@ -155,6 +156,7 @@ abstract final class ReplyGrpc {
         final offset = response.paginationReply.nextOffset;
         if (offset.isNotEmpty && !response.cursor.isEnd) {
           return mainList(
+            counter: counter,
             type: type,
             oid: oid,
             rpid: rpid,
@@ -168,6 +170,7 @@ abstract final class ReplyGrpc {
   }
 
   static Future<LoadingState<DetailListReply>> detailList({
+    required AiReplyCounter counter,
     required int type,
     required int oid,
     required int root,
@@ -191,22 +194,19 @@ abstract final class ReplyGrpc {
     );
     if (filterAiReplies &&
         res is Success<DetailListReply> &&
-        isAiReply(res.response.root)) {
+        counter.matches(res.response.root)) {
       return Error(useTraditionalReplyText ? '已過濾 AI 評論' : '已过滤 AI 评论');
     }
-    return res
-      ..dataOrNull?.root.replies.removeWhere(
-        removed == null
-            ? needRemoveGrpc
-            : (i) {
-                final flag = needRemoveGrpc(i);
-                if (flag) removed[i.id] = i;
-                return flag;
-              },
-      );
+    res.dataOrNull?.root.replies.removeWhere((item) {
+      if (!needRemoveGrpc(item, counter)) return false;
+      removed?[item.id] = item;
+      return true;
+    });
+    return res;
   }
 
   static Future<LoadingState<FoldListResp>> foldList({
+    required AiReplyCounter counter,
     required int type,
     required int oid,
     required FeedPagination pagination,
@@ -220,10 +220,12 @@ abstract final class ReplyGrpc {
       ),
       FoldListResp.fromBuffer,
     );
-    return res..dataOrNull?.replies.removeWhere(needRemoveGrpc);
+    return res
+      ..dataOrNull?.replies.removeWhere((i) => needRemoveGrpc(i, counter));
   }
 
   static Future<LoadingState<DialogListReply>> dialogList({
+    required AiReplyCounter counter,
     required int type,
     required int oid,
     required int root,
@@ -241,7 +243,8 @@ abstract final class ReplyGrpc {
       ),
       DialogListReply.fromBuffer,
     );
-    return res..dataOrNull?.replies.removeWhere(needRemoveGrpc);
+    return res
+      ..dataOrNull?.replies.removeWhere((i) => needRemoveGrpc(i, counter));
   }
 
   static Future<LoadingState<SearchItemReply>> searchItem({

@@ -30,6 +30,7 @@ import 'package:PiliPlus/pages/common/dyn/like_list/controller.dart';
 import 'package:PiliPlus/pages/common/dyn/like_list/view.dart';
 import 'package:PiliPlus/pages/common/dyn/repost_list/controller.dart';
 import 'package:PiliPlus/pages/common/dyn/repost_list/view.dart';
+import 'package:PiliPlus/pages/common/reply/ai_reply_count.dart';
 import 'package:PiliPlus/pages/dynamics/widgets/author_panel.dart';
 import 'package:PiliPlus/pages/dynamics/widgets/dynamic_panel.dart';
 import 'package:PiliPlus/pages/dynamics_create/view.dart';
@@ -624,6 +625,7 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
             mainAxisAlignment: .spaceBetween,
             children: [
               Text(sortType.desc),
+              Expanded(child: AiReplyCount(controller.filteredAiCount)),
               TextButton.icon(
                 style: Style.buttonStyle.copyWith(
                   overlayColor: overlayColor(secondary),

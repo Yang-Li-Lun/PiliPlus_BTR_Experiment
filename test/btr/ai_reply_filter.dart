@@ -36,4 +36,26 @@ void main() {
     check(!(matches('@大肥魚粉絲', mention: '大肥魚')));
     check(!(isAiReply(ReplyInfo())));
   }
+
+  final updates = <int>[];
+  final counter = AiReplyCounter(updates.add);
+  final author = Member(name: '大肥魚');
+  final reply = ReplyInfo(id: Int64.ONE, member: author);
+  check(!counter.matches(ReplyInfo(id: Int64(9))));
+  check(updates.isEmpty);
+  check(counter.matches(reply));
+  check(counter.matches(ReplyInfo(id: Int64.ONE, member: author)));
+  check(updates.join(',') == '1');
+  final call = Content(message: '@大肥鱼 看看');
+  call.atNameToMid['大肥鱼'] = Int64.ONE;
+  check(counter.matches(ReplyInfo(id: Int64(2), content: call)));
+  check(updates.join(',') == '1,2');
+  counter.reset();
+  check(updates.last == 0);
+  check(counter.matches(reply));
+  check(updates.join(',') == '1,2,0,1');
+  check(aiReplyCountLabel(0) == '');
+  check(
+    aiReplyCountLabel(2) == (useTraditionalReplyText ? '已過濾 2 則' : '已过滤 2 条'),
+  );
 }

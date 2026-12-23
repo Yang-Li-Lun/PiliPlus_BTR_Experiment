@@ -1,5 +1,6 @@
 import 'package:PiliPlus/common/widgets/colored_box_transition.dart';
 import 'package:PiliPlus/common/widgets/flutter/text_field/controller.dart';
+import 'package:PiliPlus/grpc/ai_reply_filter.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show MainListReply, ReplyInfo, SubjectControl, Mode, CursorReply;
 import 'package:PiliPlus/http/loading_state.dart';
@@ -104,6 +105,14 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
 
   Int64? rootRpId;
   late final RxInt count;
+  final filteredAiCount = 0.obs;
+  late final aiCounter = AiReplyCounter((n) => filteredAiCount.value = n);
+
+  @override
+  Future<void> queryData([bool isRefresh = true]) {
+    if (isRefresh && !isLoading) aiCounter.reset();
+    return super.queryData(isRefresh);
+  }
 
   late final Rx<ReplySortType> sortType;
   late Mode mode;

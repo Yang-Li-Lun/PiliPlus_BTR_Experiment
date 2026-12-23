@@ -15,6 +15,7 @@ import 'package:PiliPlus/pages/article/widgets/sliver_list.dart';
 import 'package:PiliPlus/pages/common/dyn/common_dyn_controller.dart';
 import 'package:PiliPlus/pages/common/dyn/dyn_layout.dart';
 import 'package:PiliPlus/pages/common/fab_mixin.dart';
+import 'package:PiliPlus/pages/common/reply/ai_reply_count.dart';
 import 'package:PiliPlus/pages/common/reply/reply_footer_mixin.dart';
 import 'package:PiliPlus/pages/common/reply/vote/reply_vote_item.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
@@ -140,6 +141,7 @@ mixin CommonDynPageMixin<T extends StatefulWidget>
                 );
               },
             ),
+            Expanded(child: AiReplyCount(controller.filteredAiCount)),
             TextButton.icon(
               style: Style.buttonStyle,
               onPressed: controller.queryBySort,

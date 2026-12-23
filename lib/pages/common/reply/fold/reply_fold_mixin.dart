@@ -21,6 +21,7 @@ mixin BaseReplyFoldMixin<R> on ReplyController<R> {
     isLoading = true;
     try {
       final res = await ReplyGrpc.foldList(
+        counter: aiCounter,
         oid: oid,
         type: replyType,
         pagination: foldCard!.foldPagination,

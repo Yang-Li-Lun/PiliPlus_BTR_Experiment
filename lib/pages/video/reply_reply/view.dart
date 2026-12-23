@@ -12,6 +12,7 @@ import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo;
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/pages/common/reply/ai_reply_count.dart';
 import 'package:PiliPlus/pages/common/reply/reply_footer_mixin.dart';
 import 'package:PiliPlus/pages/common/slide/common_slide_page.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
@@ -164,6 +165,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: <Widget>[
                         Text(isDialogue ? '对话列表' : '评论详情'),
+                        Expanded(child: AiReplyCount(controller.filteredAiCount)),
                         IconButton(
                           tooltip: '关闭',
                           icon: const Icon(Icons.close, size: 20),
@@ -209,6 +211,8 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
               }),
             _sortWidget(theme.colorScheme),
           ],
+          if (!widget.isVideoDetail)
+            SliverToBoxAdapter(child: AiReplyCount(controller.filteredAiCount)),
           Obx(
             () => _buildBody(controller.loadingState.value),
           ),

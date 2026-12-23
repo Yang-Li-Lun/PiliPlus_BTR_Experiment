@@ -80,6 +80,7 @@ class VideoReplyController extends ReplyController<MainListReply>
 
   @override
   Future<LoadingState<MainListReply>> customGetData() => ReplyGrpc.mainList(
+    counter: aiCounter,
     oid: oid,
     rpid: rootRpId,
     type: replyType,

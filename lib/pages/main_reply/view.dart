@@ -10,6 +10,7 @@ import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo, MainListReply;
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/pages/common/fab_mixin.dart';
+import 'package:PiliPlus/pages/common/reply/ai_reply_count.dart';
 import 'package:PiliPlus/pages/common/reply/reply_footer_mixin.dart';
 import 'package:PiliPlus/pages/main_reply/controller.dart';
 import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
@@ -167,6 +168,7 @@ class _MainReplyPageState extends State<MainReplyPage>
                 );
               },
             ),
+            Expanded(child: AiReplyCount(controller.filteredAiCount)),
             TextButton.icon(
               style: Style.buttonStyle,
               onPressed: controller.queryBySort,

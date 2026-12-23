@@ -153,6 +153,7 @@ class VideoReplyReplyController extends ReplyController
   @override
   Future<LoadingState> customGetData() => dialog != null
       ? ReplyGrpc.dialogList(
+          counter: aiCounter,
           type: replyType,
           oid: oid,
           root: rpid,
@@ -160,6 +161,7 @@ class VideoReplyReplyController extends ReplyController
           offset: nextOffset,
         )
       : ReplyGrpc.detailList(
+          counter: aiCounter,
           type: replyType,
           oid: oid,
           root: rpid,
