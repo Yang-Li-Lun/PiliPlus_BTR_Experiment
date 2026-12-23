@@ -1,6 +1,7 @@
 import 'dart:io' show Platform;
 
 import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
+import 'package:PiliPlus/grpc/ai_reply_filter.dart';
 import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
@@ -69,6 +70,16 @@ List<SettingsModel> get replySettings => [
     setKey: SettingBoxKey.antiGoodsReply,
     defaultVal: false,
     onChanged: (value) => ReplyGrpc.antiGoodsReply = value,
+  ),
+  SwitchModel(
+    title: useTraditionalReplyText ? '過濾 AI 評論' : '过滤 AI 评论',
+    subtitle: useTraditionalReplyText
+        ? '隱藏名稱含「肥魚」的帳號及主動 @ 這些帳號的留言'
+        : '隐藏名称含“肥鱼”的账号及主动 @ 这些账号的评论',
+    leading: const Icon(Icons.smart_toy_outlined),
+    setKey: SettingBoxKey.filterAiReplies,
+    defaultVal: true,
+    onChanged: (value) => ReplyGrpc.filterAiReplies = value,
   ),
   const NormalModel(
     title: '屏蔽评论@数量',

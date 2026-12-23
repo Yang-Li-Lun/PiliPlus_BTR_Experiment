@@ -1,4 +1,5 @@
 import 'package:PiliPlus/common/constants.dart';
+import 'package:PiliPlus/grpc/ai_reply_filter.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
 import 'package:PiliPlus/grpc/bilibili/pagination.pb.dart';
 import 'package:PiliPlus/grpc/grpc_req.dart';
@@ -10,6 +11,7 @@ import 'package:fixnum/fixnum.dart';
 
 abstract final class ReplyGrpc {
   static bool antiGoodsReply = Pref.antiGoodsReply;
+  static bool filterAiReplies = Pref.filterAiReplies;
   static var blockAtOnlyReply = Pref.blockAtOnlyReply;
   static var blockReplyAtCount = Pref.blockReplyAtCount;
   static RegExp replyRegExp = RegExp(
@@ -98,6 +100,7 @@ abstract final class ReplyGrpc {
 
   static bool needRemoveGrpc(ReplyInfo reply) {
     return GlobalData().blackMids.contains(reply.mid.toInt()) ||
+        (filterAiReplies && isAiReply(reply)) ||
         _blockReplyAtCount(reply) ||
         _blockAtOnlyReply(reply) ||
         (antiGoodsReply && _needRemoveGoodGrpc(reply)) ||
@@ -186,6 +189,11 @@ abstract final class ReplyGrpc {
       ),
       DetailListReply.fromBuffer,
     );
+    if (filterAiReplies &&
+        res is Success<DetailListReply> &&
+        isAiReply(res.response.root)) {
+      return Error(useTraditionalReplyText ? '已過濾 AI 評論' : '已过滤 AI 评论');
+    }
     return res
       ..dataOrNull?.root.replies.removeWhere(
         removed == null
