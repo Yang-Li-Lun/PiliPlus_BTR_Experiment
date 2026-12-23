@@ -3,6 +3,7 @@
 param(
     [string]$RepositoryRoot = (Split-Path $PSScriptRoot -Parent),
     [string]$SourceRef,
+    [switch]$PlanOnly,
     [string]$RunId = (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
 )
 $ErrorActionPreference = 'Stop'
@@ -25,6 +26,26 @@ if (@(InvokeRepoGit @('rev-parse', '--show-toplevel'))[0].Replace('\','/') -ne $
 }
 $config = Get-Content -LiteralPath (Join-Path $repo 'tool/btr_upstream.json') -Raw | ConvertFrom-Json
 if ($config.schemaVersion -ne 1) { throw 'Unknown sync configuration schema' }
+if ($config.maintenanceBranch -eq 'codex/btr-development') {
+    # This checkout contains legacy application code. Always use the reviewed
+    # tools in the development checkout, even for an explicit source override.
+    $checkout = $null
+    $development = $null
+    foreach ($line in @(InvokeRepoGit @('-c','core.quotePath=false','worktree','list','--porcelain'))) {
+        if ($line.StartsWith('worktree ')) { $checkout = $line.Substring(9) }
+        if ($line -ceq "branch refs/heads/$($config.maintenanceBranch)") { $development = $checkout }
+    }
+    if (!$development -or $development -eq $repo.Replace('\','/')) {
+        throw 'Open the linked codex/btr-development checkout before syncing. No legacy fallback.'
+    }
+    $entry = Join-Path $development 'tool/btr_sync_upstream.ps1'
+    & git -C $development diff --quiet HEAD -- tool
+    if ($LASTEXITCODE) { throw 'Review uncommitted development tools first' }
+    if (!(Test-Path -LiteralPath $entry -PathType Leaf)) { throw 'Development sync entry missing' }
+    & $entry -SourceRef $SourceRef -RunId $RunId -PlanOnly:$PlanOnly
+    return
+}
+if ($PlanOnly) { throw 'PlanOnly requires the development checkout' }
 if (!$SourceRef) { $SourceRef = $config.maintenanceBranch }
 $source = Ref $SourceRef
 $stable = Ref $config.stableBranch
