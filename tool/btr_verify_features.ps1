@@ -80,7 +80,7 @@ $lock = Get-Content -LiteralPath (Join-Path $repo 'pubspec.lock') -Raw
 $pins = @{
     media_kit = '73771ec38176be2d984a3049c28177bce23b54a0'
     media_kit_libs_android_video = '73771ec38176be2d984a3049c28177bce23b54a0'
-    media_kit_video = '85f0a69ea66b100882b27a3375c72e5155375343'
+    media_kit_video = '42ad16c34cd16ddc65f99cf2135aa6b5698dfb20'
 }
 foreach ($name in $pins.Keys) {
     $block = [regex]::Match($lock, "(?ms)^  $name\:\s*?\r?\n.*?(?=^  \S|^\S|\z)").Value
