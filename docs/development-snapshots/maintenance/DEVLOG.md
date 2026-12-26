@@ -189,3 +189,10 @@ AGENTS.md 以 LF 正規化含尾換行計字，維護樹 1134 → 827，開發�
 - 開發提交 `3b8359512296c1aa6c2a018babe16542a9c98f6c`，基準 `90dc7a9f4`。現有詞表同時比對作者名稱與留言，沿用繁簡字形比對、固定肥魚作者與主動提及規則，無新增開關。名稱與內容同時命中仍只計一則。
 - 舊版未攔截作者「鲸鱼娘」的「早安」留言。修改後 Dart 過濾測試、靜態分析、專案契約及 Git 差異檢查通過，涵蓋繁簡互查、混寫、清空與去重。
 - ARM64 DEV `author1224` 建置、套件與簽章核對、POCO 覆蓋安裝通過，手機與本機 APK SHA-256 均為 `89F1A6DF64835CA88292394C4D4628AA87B2A7380D1E7F996AFAF8EA9D52FE1C`。未驗收線上評論或播放，後續可在實際評論區確認作者命中與誤判。
+
+## 2026-12-26｜同步 PiliPlus 2.2.2-pre 與 ARM64 DEV
+
+- 以 GitHub 開發線 `3b8359512` 為基準，透過 `btr_sync_upstream.ps1` 合併官方 main `8800b6e05`（新增 22 筆提交）。影片頁離線播放使用 `FileSource.fromEntry`，網路播放保留 BTR 雙軌候選、碼率、重試與更新來源。原始模式沿用官方 CDN 連接埠修正。保留 AI 評論規則、預載、音畫同步及緩衝恢復。
+- 使用獨立 Flutter 3.50.4 及鎖定依賴，套用 Android 所需的 28 個 Flutter、11 個 Material 和 1 個 Cupertino 補丁。media_kit_video 更新至 `42ad16c34`，差異僅在 Linux，Android VideoOutput 來源與前版雜湊相同。首次解析依賴遇 Windows 長路徑，改用短候選目錄，JVM 測試補齊既有 Kotlin 2.4.0 測試依賴。
+- 結構及契約、BTR 211 項、音畫同步 19 項、診斷匯出 10 項、JVM 寫入 9 項、雙指雙擊 12 項及 AI 評論檢查通過。靜態分析 0 錯誤、0 警告、64 則提示。原生 Windows Flutter 測試缺 MSVC，保留阻擋紀錄。隔離測試以相同鎖檔並設定 `hooks.user_defines.cnativeapi.skip_platforms: [windows]`，音訊工作移除 3 項通過。帳號刪除測試原先缺少設定而無法寫入，僅為模擬帳號提供固定 buvid 後 2 項通過，斷言未改。
+- 建置來源 `7710152f70f9999600fbee7d29d27f1d02b14407`，開發提交 `aa0b614b105e110f27ac8079118ba30eb0175000` 只再修改測試。ARM64 DEV `u1226` 的套件、既有 v2 簽章及 Build ID 已確認。建置仍有外掛 compileSdk、Kotlin 與過時 API 警告。交付 `PiliPlus-BTR-2.2.2-pre-20261226-dev-arm64-v8a.apk`，25,301,722 bytes，來源與交付副本 SHA-256 均為 `38297403EEAA5E218195F3EF411922712AF7946E02DAF1361B166E64FC9AC078`。證據在 `.btr-wt/u26/evidence/u1226/`。未安裝或實測，後續待驗證離線純音訊、全螢幕切換、CDN 選源、長播及效能。穩定與接受分支不變。
